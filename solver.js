@@ -54,8 +54,8 @@ function side({ w, h, mask, grey }, k) {        // where the paper starts along 
   for (let i = a; i < n - a; i++) same = Math.max(same, seen[p[i]] = (seen[p[i]] || 0) + 1);
   return { n, p, g, straight: same > .95 * (n - 2 * a) };
 }
-const SLIDE = 20, tally = new Uint16Array(1024), gap = new Int16Array(400);
-function fit(A, B, exact) {                            // slide B along A; best cost, slide, and distance apart
+const tally = new Uint16Array(1024), gap = new Int16Array(400);
+function fit(A, B, SLIDE, exact) {                            // slide B along A; best cost, slide, and distance apart
   let best = 1e9, bd = 0, bo = 0;
   if (A.straight || B.straight) return [best, 0, 0];   // the border of the page is not a tear
   const step = !exact && Math.max(A.n, B.n) > 100 ? 2 : 1;
@@ -71,14 +71,14 @@ function fit(A, B, exact) {                            // slide B along A; best 
   return [best, bd, bo];
 }
 // pause() is awaited now and then, so the page keeps drawing while this works.
-async function solve(pieces, pause = async () => {}, progress = () => {}) {
+async function solve(pieces, pause = async () => {}, progress = () => {}, SLIDE = 20) {
   const N = pieces.length, S = pieces.map(p => [0, 1, 2, 3].map(k => side(p, k)));
   const beside = new Array(N * N), below = new Array(N * N);
   for (let a = 0; a < N; a++) {
     progress(a / N);
     for (let b = 0; b < N; b++) if (a !== b) {
-      const [c, d, o] = fit(S[a][RIGHT], S[b][LEFT]); beside[a * N + b] = [c, o, d];
-      const [e, f, q] = fit(S[a][BOTTOM], S[b][TOP]); below[a * N + b] = [e, f, q];
+      const [c, d, o] = fit(S[a][RIGHT], S[b][LEFT], SLIDE); beside[a * N + b] = [c, o, d];
+      const [e, f, q] = fit(S[a][BOTTOM], S[b][TOP], SLIDE); below[a * N + b] = [e, f, q];
       if (b % 12 === 0) await pause();
     }
   }
@@ -122,17 +122,72 @@ async function solve(pieces, pause = async () => {}, progress = () => {}) {
     const o = best.order, cols = best.cols;
     o.forEach((q, s) => {
       const at = [];
-      if (s % cols) { const L = o[s - 1], [, d, g] = fit(S[L.i][RIGHT], S[q.i][LEFT], true); at.push([L.x + g, L.y + d]); }
-      if (s >= cols) { const U = o[s - cols], [, d, g] = fit(S[U.i][BOTTOM], S[q.i][TOP], true); at.push([U.x + d, U.y + g]); }
+      if (s % cols) { const L = o[s - 1], [, d, g] = fit(S[L.i][RIGHT], S[q.i][LEFT], SLIDE, true); at.push([L.x + g, L.y + d]); }
+      if (s >= cols) { const U = o[s - cols], [, d, g] = fit(S[U.i][BOTTOM], S[q.i][TOP], SLIDE, true); at.push([U.x + d, U.y + g]); }
       if (at.length) { q.x = Math.round(at.reduce((n, a) => n + a[0], 0) / at.length); q.y = Math.round(at.reduce((n, a) => n + a[1], 0) / at.length); }
     });
   }
   return { order: best && best.order, tried, finished };
 }
+// ---------- a sheet of loose pieces on black: made here for download, and read back from an upload
+const DARK = 14, INK = 30;                      // background is below DARK; printed black is lifted to INK so it never vanishes into it
+function sheetOf(pieces, big, bigW) {           // big: grey values of the page at twice the size. Pieces go down in the order given.
+  const cw = Math.max(...pieces.map(p => p.w)) + 14, ch = Math.max(...pieces.map(p => p.h)) + 14, cols = Math.round(Math.sqrt(pieces.length * ch / cw)), rows = Math.ceil(pieces.length / cols);
+  const W = (cols * cw + 14) * 2, H = (rows * ch + 14) * 2, out = new Uint8ClampedArray(W * H * 4); for (let i = 3; i < out.length; i += 4) out[i] = 255;
+  pieces.forEach((p, i) => {
+    const X = 14 + (i % cols) * cw + (cw - 14 - p.w >> 1), Y = 14 + (i / cols | 0) * ch + (ch - 14 - p.h >> 1);
+    for (let y = 0; y < p.h * 2; y++) for (let x = 0; x < p.w * 2; x++) if (p.mask[(y >> 1) * p.w + (x >> 1)]) {
+      const o = ((Y * 2 + y) * W + X * 2 + x) * 4; out[o] = out[o + 1] = out[o + 2] = Math.max(INK, big[(p.y * 2 + y) * bigW + p.x * 2 + x]);
+    }
+  });
+  return { W, H, data: out };
+}
+// Finds the pieces in a picture. Returns null when it is not a sheet of pieces, so it can be treated as a photo.
+function readSheet(rgba, W, H) {
+  const n = W * H, lum = new Uint8Array(n); for (let i = 0; i < n; i++) lum[i] = rgba[i * 4] * .299 + rgba[i * 4 + 1] * .587 + rgba[i * 4 + 2] * .114 + .5;
+  const on = i => Math.max(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]) > DARK;
+  let edge = 0, lit = 0; const look = i => { edge++; if (on(i)) lit++; };
+  for (let x = 0; x < W; x++) { look(x); look(n - 1 - x); } for (let y = 0; y < H; y++) { look(y * W); look(y * W + W - 1); }
+  if (lit > edge * .03) return null;            // a sheet is black all the way round
+  const lab = new Int32Array(n), queue = new Int32Array(n); let found = [];
+  for (let s = 0, id = 0; s < n; s++) if (!lab[s] && on(s)) {
+    let a = 0, b = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; lab[s] = ++id; queue[b++] = s;
+    while (a < b) {
+      const i = queue[a++], x = i % W, y = (i - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < W && Y < H) { const j = Y * W + X; if (!lab[j] && on(j)) { lab[j] = id; queue[b++] = j; } } }
+    }
+    if (b > 60) found.push({ id, x0, y0, W: x1 - x0 + 1, H: y1 - y0 + 1, area: b });
+  }
+  if (found.length < 6) return null;
+  const mid = found.map(f => f.area).sort((a, b) => a - b)[found.length >> 1]; found = found.filter(f => f.area > mid * .12);
+  const like = found.filter(f => f.area < mid * 4 && f.area > mid * .25 && f.area > .45 * f.W * f.H).length;
+  if (mid < 400 || like < .9 * found.length) return null;                            // stars or lamps in a night photo, say
+  for (const f of found) {                      // dark spots inside a piece are print, not holes: only what the outside can reach is background
+    const { W: w, H: h } = f, out = new Uint8Array(w * h), st = []; const go = (x, y) => { const i = y * w + x; if (x >= 0 && y >= 0 && x < w && y < h && !out[i] && lab[(f.y0 + y) * W + f.x0 + x] !== f.id) { out[i] = 1; st.push(i); } };
+    for (let x = 0; x < w; x++) { go(x, 0); go(x, h - 1); } for (let y = 0; y < h; y++) { go(0, y); go(w - 1, y); }
+    while (st.length) { const i = st.pop(), x = i % w, y = (i - x) / w; go(x + 1, y); go(x - 1, y); go(x, y + 1); go(x, y - 1); }
+    f.full = out.map(v => 1 - v);
+  }
+  // Sheets saved here are at exactly twice the solver's size, so every 2 x 2 block agrees. Others are brought to a size it is tuned for.
+  const twice = found.every(f => { if (f.W % 2 || f.H % 2 || f.x0 % 2 || f.y0 % 2) return false; for (let y = 0; y < f.H; y += 2) for (let x = 0; x < f.W; x += 2) { const i = y * f.W + x, v = f.full[i]; if (f.full[i + 1] !== v || f.full[i + f.W] !== v || f.full[i + f.W + 1] !== v) return false; } return true; });
+  if (!twice) for (const f of found) {          // a resized picture has soft edges: a rim pixel under half as bright as the paper just inside it is mostly background
+    const { W: w, H: h, full } = f, L = (x, y) => lum[(f.y0 + y) * W + f.x0 + x], gone = [], is = (x, y) => x >= 0 && y >= 0 && x < w && y < h && full[y * w + x];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (full[y * w + x]) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!is(x - a, y - b) && is(x + a, y + b) && L(x, y) < .5 * L(x + a, y + b)) { gone.push(y * w + x); break; }
+    gone.forEach(i => full[i] = 0);
+  }
+  const scale = twice ? 2 : Math.max(1, Math.sqrt(mid) / 100);
+  const pieces = found.map(f => {
+    const w = Math.max(1, Math.round(f.W / scale)), h = Math.max(1, Math.round(f.H / scale)), mask = new Uint8Array(w * h), grey = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const X = Math.min(f.W - 1, (x + (twice ? 0 : .5)) * scale | 0), Y = Math.min(f.H - 1, (y + (twice ? 0 : .5)) * scale | 0); mask[y * w + x] = f.full[Y * f.W + X]; grey[y * w + x] = lum[(f.y0 + Y) * W + f.x0 + X]; }
+    return { w, h, mask, grey, from: f };
+  });
+  return { pieces, scale, twice, lum };
+}
+
 // Run as a Web Worker, this file solves on its own thread, so drawing the scene never holds it up.
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) self.onmessage = async e => {
   const t = performance.now(); let last = -1;
-  const r = await solve(e.data, undefined, p => { p = Math.floor(p * 20) * 5; if (p !== last) postMessage({ progress: last = p }); });
+  const r = await solve(e.data.pieces, undefined, p => { p = Math.floor(p * 20) * 5; if (p !== last) postMessage({ progress: last = p }); }, e.data.slide);
   postMessage({ ...r, ms: performance.now() - t });
 };
-if (typeof module !== 'undefined') module.exports = { makeCuts, cutPieces, solve, random, setPageSize, size: () => [PAGE_W, PAGE_H] };
+if (typeof module !== 'undefined') module.exports = { makeCuts, cutPieces, solve, random, setPageSize, sheetOf, readSheet, size: () => [PAGE_W, PAGE_H] };

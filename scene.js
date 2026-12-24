@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-/* global makeCuts, cutPieces, solve, setPageSize, COLS, ROWS, CW, CH, PAGE_W, PAGE_H, PAGE_IMAGE */
+/* global makeCuts, cutPieces, sheetOf, readSheet, solve, setPageSize, COLS, ROWS, CW, CH, PAGE_W, PAGE_H, PAGE_IMAGE */
 
 const $ = id => document.getElementById(id), status = t => { if ($('status').textContent !== t) $('status').textContent = t; };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const N = 108, M = 12, K = .9 / 864;                            // K: metres per page pixel, so a full page is 0.9 x 1.2 m
+const MOST = 220, M = 12, K = .9 / 864;                            // K: metres per page pixel, so a full page is 0.9 x 1.2 m
+let N = 108;                                                    // pieces on show
 let SHEET_W, SHEET_H;                                           // size of the current page in metres
 const TOP = 1.13, EXIT = .87, CUT = 1.0;  // heights of the shredder's slot, outlet and blades
 const REST_Y = TOP + .2, DESK_Z = 1.95;                         // page hangs here at first; it is rebuilt here, on the floor
@@ -30,10 +31,10 @@ async function start() {
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), .03).texture; scene.environmentIntensity = .42;
 
   // The page on show: the built-in report, or a photo the visitor picks. A photo is only ever drawn here, in the browser.
-  let grey; const page = { value: null };
+  let grey, print; const page = { value: null };
   const load = async src => { const i = new Image(); i.src = src; await i.decode(); return i; };
   function readPage(img, isPhoto) {
-    const w0 = img.naturalWidth, h0 = img.naturalHeight, ratio = isPhoto ? clamp(w0 / h0, .5, 2) : .75;
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height, ratio = clamp(w0 / h0, .5, 2);
     const w1 = Math.min(864, 1152 * ratio); setPageSize(w1, w1 / ratio); const w = PAGE_W, h = PAGE_H; SHEET_W = w * K; SHEET_H = h * K;
     const draw = scale => {
       const c = Object.assign(document.createElement('canvas'), { width: w * scale, height: h * scale }), g = c.getContext('2d', { willReadFrequently: scale === 1 }), m = isPhoto ? 26 * scale : 0;
@@ -44,10 +45,11 @@ async function start() {
       g.putImageData(d, 0, 0); return [c, p];
     };
     const small = draw(1)[1]; grey = new Uint8Array(w * h).map((_, i) => small[i * 4]);
-    page.value?.dispose(); page.value = new THREE.CanvasTexture(draw(2)[0]);
+    print = draw(2)[0];                                                                // twice the size, for the scene and for saved pieces
+    page.value?.dispose(); page.value = new THREE.CanvasTexture(print);
     Object.assign(page.value, { colorSpace: THREE.SRGBColorSpace, anisotropy: renderer.capabilities.getMaxAnisotropy(), flipY: false });
   }
-  readPage(await load(PAGE_IMAGE), false);
+  const first = await load(PAGE_IMAGE); readPage(first, false);
 
   // ---------- light and floor
   const sun = new THREE.DirectionalLight(0xffffff, 2.4); sun.position.set(-1.9, 3.9, 4.7); sun.target.position.set(0, .3, .8); sun.castShadow = true;
@@ -90,40 +92,41 @@ async function start() {
 
   // The pieces: one instanced quad. The shader bends each one and trims it along the same ragged lines the solver sees.
   const lines = (w, h) => { const t = new THREE.DataTexture(new Uint16Array(w * h), w, h, THREE.RedFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; return t; };
-  const uniforms = { uPage: page, uV: { value: null }, uT: { value: null }, uSize: { value: new THREE.Vector2() }, uGrid: { value: new THREE.Vector2() } };
-  const geo = new THREE.PlaneGeometry(1, 1, 2, 16), cell = new THREE.InstancedBufferAttribute(new Float32Array(N * 2), 2), curl = new THREE.InstancedBufferAttribute(new Float32Array(N * 2), 2);
+  const uniforms = { uPage: { value: page.value }, uV: { value: null }, uT: { value: null }, uSize: { value: new THREE.Vector2() }, uGrid: { value: new THREE.Vector2() }, uLoose: { value: 0 }, uUnit: { value: K }, uMask: { value: null } };
+  const geo = new THREE.PlaneGeometry(1, 1, 2, 16), cell = new THREE.InstancedBufferAttribute(new Float32Array(MOST * 4), 4), curl = new THREE.InstancedBufferAttribute(new Float32Array(MOST * 2), 2);
   curl.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('aCell', cell); geo.setAttribute('aCurl', curl);
   function fitPieces() {                                                             // match the shader to the size of the page
     uniforms.uV.value?.dispose(); uniforms.uT.value?.dispose(); uniforms.uV.value = lines(PAGE_H, COLS + 1); uniforms.uT.value = lines(PAGE_W, ROWS + 1);
     uniforms.uSize.value.set(PAGE_W, PAGE_H); uniforms.uGrid.value.set(COLS, ROWS);
-    for (let i = 0; i < N; i++) cell.setXY(i, i % COLS, i / COLS | 0); cell.needsUpdate = true;
+    if (uniforms.uLoose.value) uniforms.uPage.value.dispose(); uniforms.uPage.value = page.value; uniforms.uLoose.value = 0; uniforms.uUnit.value = K; N = COLS * ROWS;
+    for (let i = 0; i < N; i++) cell.setXYZW(i, i % COLS, i / COLS | 0, 0, 0); cell.needsUpdate = true;
   }
   fitPieces();
   const patch = shadow => s => {
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
-      uniform vec2 uSize, uGrid; attribute vec2 aCell; attribute vec2 aCurl; varying vec2 vPx; flat varying vec2 vCell;
+      uniform vec2 uSize, uGrid; uniform float uLoose, uUnit; attribute vec4 aCell; attribute vec2 aCurl; varying vec2 vPx; flat varying vec2 vCell;
       void bendPaper(out vec3 p, out vec3 n) {
-        vec2 cellPx = uSize / uGrid, px = position.xy * (cellPx + ${(2 * M).toFixed(1)});
-        vCell = aCell; vPx = (aCell + .5) * cellPx + vec2(px.x, -px.y);
-        vec2 q = px * ${K.toFixed(8)}; float k = aCurl.x, a = k * q.y, f = aCurl.y * q.y;
+        vec2 cellPx = uLoose > .5 ? aCell.zw : uSize / uGrid, px = position.xy * (cellPx + (uLoose > .5 ? 2. : ${(2 * M).toFixed(1)}));
+        vCell = aCell.xy; vPx = (uLoose > .5 ? aCell.xy : (aCell.xy + .5) * cellPx) + vec2(px.x, -px.y);
+        vec2 q = px * uUnit; float k = aCurl.x, a = k * q.y, f = aCurl.y * q.y;
         p = vec3(q.x, abs(k) < .01 ? q.y : sin(a) / k, abs(k) < .01 ? 0. : (1. - cos(a)) / k); n = vec3(0., -sin(a), cos(a));
         mat2 r = mat2(cos(f), -sin(f), sin(f), cos(f)); p.xz = r * p.xz; n.xz = r * n.xz;
       }`).replace('#include <beginnormal_vertex>', 'vec3 bp, bn; bendPaper(bp, bn); vec3 objectNormal = bn;')
       .replace('#include <begin_vertex>', shadow ? 'vec3 bp, bn; bendPaper(bp, bn); vec3 transformed = bp;' : 'vec3 transformed = bp;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      uniform sampler2D uPage, uV, uT; uniform vec2 uSize, uGrid; varying vec2 vPx; flat varying vec2 vCell;
+      uniform sampler2D uPage, uV, uT, uMask; uniform vec2 uSize, uGrid; uniform float uLoose; varying vec2 vPx; flat varying vec2 vCell;
       float lineV(float c) { return c * uSize.x / uGrid.x + texture2D(uV, vec2(vPx.y / uSize.y, (c + .5) / (uGrid.x + 1.))).r; }
       float lineT(float r) { return r * uSize.y / uGrid.y + texture2D(uT, vec2(vPx.x / uSize.x, (r + .5) / (uGrid.y + 1.))).r; }`)
       .replace('#include <map_fragment>', `
-        float edge = min(min(vPx.x - lineV(vCell.x), lineV(vCell.x + 1.) - vPx.x), min(vPx.y - lineT(vCell.y), lineT(vCell.y + 1.) - vPx.y));
+        float edge = uLoose > .5 ? texture2D(uMask, vPx / uSize).r - .5 : min(min(vPx.x - lineV(vCell.x), lineV(vCell.x + 1.) - vPx.x), min(vPx.y - lineT(vCell.y), lineT(vCell.y + 1.) - vPx.y));
         ${shadow ? 'if (edge < 0.) discard;' : `
         diffuseColor.a = clamp(edge / max(length(vec2(dFdx(edge), dFdy(edge))), 1e-4) + .5, 0., 1.);
         if (diffuseColor.a < .02) discard;
         if (gl_FrontFacing) diffuseColor.rgb = texture2D(uPage, vPx / uSize).rgb;`}`);
   };
   const below = new THREE.Plane(V(0, -1, 0), CUT);                                    // a cut only shows once it is past the blades
-  const bits = new THREE.InstancedMesh(geo, paper({ alphaToCoverage: true, clippingPlanes: [below], clipShadows: true }), N); bits.material.onBeforeCompile = patch(false);
+  const bits = new THREE.InstancedMesh(geo, paper({ alphaToCoverage: true, clippingPlanes: [below], clipShadows: true }), MOST); bits.material.onBeforeCompile = patch(false);
   bits.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }); bits.customDepthMaterial.onBeforeCompile = patch(true);
   bits.castShadow = bits.receiveShadow = true; bits.frustumCulled = false; bits.visible = false; scene.add(bits);
   const mat = new THREE.Matrix4(), one = V(1, 1, 1);
@@ -133,10 +136,12 @@ async function start() {
   // t and b keep that many pixels clear at the top and bottom for the words and the button
   const tall = () => innerWidth / innerHeight < .9, narrow = () => innerWidth < 1000 || tall(), foot = () => innerWidth <= 600 ? 150 : 96;
   const crowded = (w, h) => narrow() || (innerWidth - w * (innerHeight - 100) / h) / 2 < 345;   // no room beside the subject for words and buttons
+  let loose = null;                                                                 // set while the pieces came from an uploaded sheet
   function grid() {                                                                 // two blocks of loose pieces, either side of the page
-    const long = tall(), cols = long ? COLS : COLS / 2, rows = Math.ceil(N / 2 / cols), sx = CW * K + .028, sy = CH * K + .036;
+    const long = tall(), half = Math.ceil(N / 2), sx = (loose ? loose.w * loose.unit : CW * K) + .028, sy = (loose ? loose.h * loose.unit : CH * K) + .036;
+    const cols = loose ? Math.max(1, long ? Math.floor(1.38 / sx) : Math.ceil(half * sy / 1.56)) : long ? COLS : COLS / 2, rows = Math.ceil(half / cols);
     const off = long ? SHEET_H / 2 + .05 + rows * sy / 2 : SHEET_W / 2 + .06 + cols * sx / 2;
-    return { long, cols, rows, sx, sy, off, w: long ? Math.max(cols * sx, SHEET_W) + .1 : 2 * off + cols * sx + .1, h: long ? 2 * off + rows * sy : Math.max(rows * sy, SHEET_H) + .06 };
+    return { long, half, cols, rows, sx, sy, off, w: long ? Math.max(cols * sx, SHEET_W) + .1 : 2 * off + cols * sx + .1, h: long ? 2 * off + rows * sy : Math.max(rows * sy, SHEET_H) + .06 };
   }
   const views = {
     start: () => ({ c: V(0, (REST_Y + SHEET_H + .05) / 2, 0), up: 7, w: 1.6, h: REST_Y + SHEET_H + .19, ...(crowded(1.3, REST_Y + SHEET_H + .19) ? { t: 118, b: foot() } : { t: 30, b: 30 }) }),
@@ -158,19 +163,23 @@ async function start() {
   addEventListener('resize', resize); resize();
 
   // ---------- the show
-  let phase = 'idle', t = 0, drop = 0, wanted = 0, held = false, pieces, poses, slots, result, solved, fed = 0;
+  let phase = 'idle', t = 0, drop = 0, wanted = 0, held = false, pieces, poses, slots, result, solved, fed = 0, canSave = true;
   const FEED = .4, GAP = REST_Y - TOP;                                               // paper speed in m/s
   const lying = Q(-Math.PI / 2, 0, 0), standing = Q(0, 0, 0);
 
   function newShred() {
-    const cuts = makeCuts(Math.random() * 2 ** 31 | 0), rnd = Math.random, gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) * .87;
+    const cuts = makeCuts(Math.random() * 2 ** 31 | 0), rnd = Math.random;
     [[uniforms.uV.value, cuts.v, PAGE_H], [uniforms.uT.value, cuts.t, PAGE_W]].forEach(([tex, a, w]) => { a.forEach((l, r) => l.forEach((v, i) => tex.image.data[r * w + i] = THREE.DataUtils.toHalfFloat(v))); tex.needsUpdate = true; });
-    pieces = cutPieces(cuts, grey);
-    pieces.forEach((p, i) => { p.id = i; p.hang = rnd() * .16; p.sort = rnd(); });
+    loose = null; pieces = cutPieces(cuts, grey);
+    pieces.forEach((p, i) => { p.id = i; p.hang = rnd() * .16; p.ox = (p.c + .5) * CW - p.x; p.oy = (p.r + .5) * CH - p.y; p.from0 = ((p.c + .5) * CW - PAGE_W / 2) * K; p.half = CH * K / 2; });
+    settle([...pieces].sort((a, b) => b.r - a.r || a.hang - b.hang));
+  }
+  function settle(order) {
+    const rnd = Math.random, gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) * .87;
     // where each piece comes to rest, stacked on whatever is already there
-    const G = .03, heap = new Map(), order = [...pieces].sort((a, b) => b.r - a.r || a.hang - b.hang);
+    const G = .03, heap = new Map();
     for (const p of order) {
-      const x0 = ((p.c + .5) * CW - PAGE_W / 2) * K, yaw = rnd() * Math.PI * 2, back = rnd() < .22;
+      const x0 = p.from0, yaw = rnd() * Math.PI * 2, back = rnd() < .22;
       let x = clamp(x0 * .62 + gauss() * .42, -1, 1), z = clamp(.52 + gauss() * .42, .12, 1.15);
       if (Math.abs(Math.abs(x) - .57) < .14 && z < .42) z += .35;                    // keep clear of the feet
       const cells = []; let h = 0;
@@ -179,10 +188,9 @@ async function start() {
       }
       cells.forEach(k => heap.set(k, h + .0045));
       const bend = (back ? -1 : 1) * (.4 + rnd() * 2.6), lift = (1 - Math.cos(Math.abs(bend) * .1)) / Math.abs(bend);
-      p.land = V(x, .003 + h + (back ? lift : 0), z); p.bend = bend; p.twist = gauss() * 1.6;
+      p.sort = rnd(); p.land = V(x, .003 + h + (back ? lift : 0), z); p.bend = bend; p.twist = gauss() * 1.6;
       p.rest = Q(0, yaw, 0).multiply(Q((back ? 1 : -1) * Math.PI / 2 + gauss() * .05 * Math.min(1, h * 40), 0, 0));
-      p.start = V(x0, 0, 0); p.fall = .62 + rnd() * .3; p.sway = V(gauss() * .1, 0, .03 + rnd() * .1); p.spin = V(gauss(), gauss() * .5, gauss()).normalize(); p.turn = (rnd() < .5 ? -1 : 1) * (.8 + rnd() * 2.2);
-      p.from = p.seen = null;
+      p.start = V(x0, 0, p.fromZ || 0); p.fall = .62 + rnd() * .3; p.sway = V(gauss() * .1, 0, .03 + rnd() * .1); p.spin = V(gauss(), gauss() * .5, gauss()).normalize(); p.turn = (rnd() < .5 ? -1 : 1) * (.8 + rnd() * 2.2);
     }
   }
   const centre = p => ((p.r + .5) * CH) * K;                                         // distance of a piece's middle from the top of the page
@@ -194,21 +202,24 @@ async function start() {
         const outBy = clamp((EXIT - (y - CH * K / 2)) / .2);
         setBit(p.id, V(p.start.x + p.sway.x * .06 * outBy, y, p.sway.z * .12 * outBy * outBy), Q(-.1 * outBy * outBy, 0, 0), p.bend * .3 * outBy, p.twist * .25 * outBy); continue;
       }
-      const s = (away - y) / FEED, k = s / p.fall, a = clamp(k), slide = out((k - .86) / .5), w = Math.sin(Math.PI * a);
-      const go = clamp(a * .9 + .1 * slide), P = V(lerp(p.start.x, p.land.x, go), lerp(away, p.land.y, a ** 1.75), lerp(0, p.land.z, go));
-      P.x += p.sway.x * w; P.z += p.sway.z * w;
-      const q = standing.clone().slerp(p.rest, ease(a)).multiply(new THREE.Quaternion().setFromAxisAngle(p.spin, p.turn * w));
-      if (P.y < .09 * w + p.land.y) P.y = .09 * w + p.land.y;
-      const f = Math.sin(k * 9 + p.sort * 6) * 1.6 * (1 - a);
-      setBit(p.id, P, q, lerp(p.bend * .3, p.bend, a) + f, lerp(p.twist * .25, p.twist, a) + f * .5); if (k > 1.4) landed++;
+      if (tumble(p, (away - y) / FEED / p.fall, away)) landed++;
     }
     return landed;
+  }
+  function tumble(p, k, top) {                                                       // k: 0 when let go, 1 on touching down
+    const a = clamp(k), slide = out((k - .86) / .5), w = Math.sin(Math.PI * a);
+    const go = clamp(a * .9 + .1 * slide), P = V(lerp(p.start.x, p.land.x, go), lerp(top, p.land.y, a ** 1.75), lerp(p.start.z, p.land.z, go));
+    P.x += p.sway.x * w; P.z += p.sway.z * w;
+    const q = standing.clone().slerp(p.rest, ease(a)).multiply(new THREE.Quaternion().setFromAxisAngle(p.spin, p.turn * w));
+    if (P.y < .09 * w + p.land.y) P.y = .09 * w + p.land.y;
+    const f = Math.sin(k * 9 + p.sort * 6) * 1.6 * (1 - a);
+    setBit(p.id, P, q, lerp(p.bend * .3, p.bend, a) + f, lerp(p.twist * .25, p.twist, a) + f * .5); return k > 1.4;
   }
   function layOut() {                                                                // loose pieces in two blocks, in random order, clear of the page
     const mixed = [...pieces].sort((a, b) => a.sort - b.sort); slots = mixed;
     const g = grid();
     mixed.forEach((p, i) => {
-      const half = i < N / 2 ? -1 : 1, j = i % (N / 2), x = (j % g.cols - (g.cols - 1) / 2) * g.sx, y = ((j / g.cols | 0) - (g.rows - 1) / 2) * g.sy;
+      const half = i < g.half ? -1 : 1, j = i % g.half, x = (j % g.cols - (g.cols - 1) / 2) * g.sx, y = ((j / g.cols | 0) - (g.rows - 1) / 2) * g.sy;
       p.slot = g.long ? V(x, .004, DESK_Z + y + half * g.off) : V(half * g.off + x, .004, DESK_Z + y);
       p.lag = (1 - p.land.y * 6) * .5 + p.sort * .35;
     });
@@ -218,30 +229,40 @@ async function start() {
   function solverRun() {
     solved = result = null; const id = ++run, done = r => { if (id === run && !result) { result = r; worker?.terminate(); worker = null; clearTimeout(limit); } };
     const failed = why => { console.error(why); done({ order: null }); }, limit = setTimeout(() => failed('The solver ran out of time'), 60000);
-    const data = slots.map(({ w, h, mask, grey }) => ({ w, h, mask, grey })), show = p => { if (id === run && phase === 'think') status(`Comparing torn edges, ${p}%`); };
+    const slide = loose && !loose.exact ? 34 : 20, data = slots.map(({ w, h, mask, grey }) => ({ w, h, mask, grey })), show = p => { if (id === run && phase === 'think') status(`Comparing torn edges, ${p}%`); };
     const here = () => {
       let worked = 0, mark = performance.now();
       const pause = async () => { const now = performance.now(); if (now - mark > 24) { worked += now - mark; await new Promise(r => setTimeout(r)); mark = performance.now(); } };
-      solve(data, pause, p => show(Math.floor(p * 20) * 5)).then(r => done({ ...r, ms: worked + performance.now() - mark }), failed);
+      solve(data, pause, p => show(Math.floor(p * 20) * 5), slide).then(r => done({ ...r, ms: worked + performance.now() - mark }), failed);
     };
     try {
-      worker = new Worker('solver.js'); let heard = false;
+      worker = new Worker('solver.js?v=2'); let heard = false;
       worker.onmessage = e => { heard = true; if ('progress' in e.data) show(e.data.progress); else done(e.data); };
       worker.onerror = e => { e.preventDefault(); if (id !== run || result) return; worker = null; heard ? failed(e.message) : here(); };
-      worker.postMessage(data);
+      worker.postMessage({ pieces: data, slide });
     } catch { worker = null; here(); }
   }
   function placeResult() {                                                           // turn the solver's answer into places on the floor
     const o = result.order, X = Math.min(...o.map(a => a.x)), Y = Math.min(...o.map(a => a.y));
-    solved = o.map((a, k) => { const p = slots[a.i];                                  // piece centre = solver's corner + where the quad's centre sits in the piece
-      p.home = V((a.x - X + (p.c + .5) * CW - p.x - PAGE_W / 2) * K, .004, DESK_Z + (a.y - Y + (p.r + .5) * CH - p.y - PAGE_H / 2) * K); return p; });
+    const U = loose ? loose.unit : K, wide = loose ? Math.max(...o.map(a => a.x + slots[a.i].w)) - X : PAGE_W, high = loose ? Math.max(...o.map(a => a.y + slots[a.i].h)) - Y : PAGE_H;
+    if (loose) { SHEET_W = wide * U; SHEET_H = high * U; joinUp(o, X, Y, wide, high); }
+    solved = o.map(a => { const p = slots[a.i];                                       // piece centre = solver's corner + where the quad's centre sits in the piece
+      p.home = V((a.x - X + p.ox - wide / 2) * U, .004, DESK_Z + (a.y - Y + p.oy - high / 2) * U); return p; });
     let at = 0; solved.forEach((p, k) => { p.at = at; at += Math.max(.024, .12 - k * .004); }); solved.end = at + .62;
   }
 
-  const button = (label, on) => { $('go').textContent = label; $('go').disabled = !on; $('photo').disabled = !on || label === 'Rebuild'; };
+  function joinUp(o, X, Y, wide, high) {                                             // draw the solved sheet as one page, so it can be shredded again
+    const k = loose.scale, c = Object.assign(document.createElement('canvas'), { width: Math.round(wide * k), height: Math.round(high * k) }), g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    o.forEach(a => { const f = slots[a.i].from; g.drawImage(f.cut, Math.round((a.x - X) * k), Math.round((a.y - Y) * k)); }); loose.joined = c;
+  }
+  const button = (label, on) => { $('go').textContent = label; $('go').disabled = !on; $('photo').disabled = !on || label === 'Rebuild'; $('save').disabled = !on || label !== 'Rebuild' || !!loose || !canSave; };
   const go = (name, view, d) => { phase = name; t = 0; document.body.classList.toggle('show', !['idle', 'done'].includes(name)); if (view) move(view, d); };
+  let grow = 1;                                                                      // eases a rebuilt upload to the size of a normal page
+  const freshSheet = () => { makeSheet(); sheet.geometry = sheetGeo; sheet.material.map = page.value; fitPieces(); };
   function shred() {
     if (phase === 'done') {                                                          // pick the page up again first
+      if (loose) { const w = SHEET_W; if (loose.joined) { readPage(loose.joined, false); grow = w / SHEET_W; } else readPage(first, false); loose = null; freshSheet(); }
       bits.visible = false; sheet.visible = true; button('Shred', false); status(''); go('return', 'start', 2); return;
     }
     if (phase !== 'idle') return;
@@ -253,13 +274,60 @@ async function start() {
   // ---------- the visitor's own photo, from the picker or dropped on the page
   async function usePhoto(file) {
     if (!file || !['idle', 'done'].includes(phase)) return;
-    const url = URL.createObjectURL(file); let img;
+    status('Opening the picture'); const url = URL.createObjectURL(file); let img;
     try { img = await load(url); } catch { status('That file could not be opened. Try a JPEG or PNG.'); return; } finally { URL.revokeObjectURL(url); }
     if (!['idle', 'done'].includes(phase)) return;
-    readPage(img, true); makeSheet(); sheet.geometry = sheetGeo; sheet.material.map = page.value; fitPieces();
+    if (useSheet(img)) return;
+    loose = null; readPage(img, true); freshSheet();
     bits.visible = false; sheet.visible = true; held = false; wanted = 0; drop = calm ? 0 : -1.5;   // the new print comes down from above
     button('Shred', true); status('Photo ready. It stays in this browser.'); go('idle', 'start', 1.4);
   }
+  // An uploaded sheet of loose pieces: read them out, and drop them on the floor. Nothing about their places is known.
+  function useSheet(img) {
+    const f = Math.min(1, 4000 / Math.max(img.naturalWidth, img.naturalHeight)), W = Math.round(img.naturalWidth * f), H = Math.round(img.naturalHeight * f);
+    const c = Object.assign(document.createElement('canvas'), { width: W, height: H }), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, W, H);
+    const got = readSheet(g.getImageData(0, 0, W, H).data, W, H); if (!got) return false;
+    if (got.pieces.length > MOST) { status(`That sheet has ${got.pieces.length} pieces. The most this page can take is ${MOST}.`); return true; }
+    // lay every piece in a cell of its own, with its mask beside it, for the shader
+    const list = got.pieces.map(p => p.from), cw = Math.max(...list.map(p => p.W)) + 20, ch = Math.max(...list.map(p => p.H)) + 20, cols = Math.ceil(Math.sqrt(list.length * ch / cw)), aw = cols * cw, ah = Math.ceil(list.length / cols) * ch;
+    const art = Object.assign(document.createElement('canvas'), { width: aw, height: ah }), ag = art.getContext('2d'), mask = new Uint8Array(aw * ah); ag.fillStyle = '#fff'; ag.fillRect(0, 0, aw, ah);
+    list.forEach((p, i) => {
+      const X = (i % cols) * cw + 10, Y = (i / cols | 0) * ch + 10, d = new ImageData(p.W, p.H);
+      for (let y = 0; y < p.H; y++) for (let x = 0; x < p.W; x++) if (p.full[y * p.W + x]) { const o = (y * p.W + x) * 4; d.data[o] = d.data[o + 1] = d.data[o + 2] = got.lum[(p.y0 + y) * W + p.x0 + x]; d.data[o + 3] = 255; mask[(Y + y) * aw + X + x] = 255; }
+      p.cut = Object.assign(document.createElement('canvas'), { width: p.W, height: p.H }); p.cut.getContext('2d').putImageData(d, 0, 0);
+      for (const o of [9, 6, 4, 2, 1]) for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]]) ag.drawImage(p.cut, X + a * o, Y + b * o);   // spread the edge colour outwards, so seams stay clean when seen small
+      ag.drawImage(p.cut, X, Y);
+      cell.setXYZW(i, X + p.W / 2, Y + p.H / 2, p.W, p.H);
+    });
+    if (loose) uniforms.uPage.value?.dispose(); uniforms.uMask.value?.dispose();
+    const area = got.pieces.reduce((n, p) => n + p.w * p.h, 0), unit = got.twice ? K : .98 / Math.sqrt(area);
+    loose = { unit, scale: got.scale, exact: got.twice, w: Math.max(...got.pieces.map(p => p.w)), h: Math.max(...got.pieces.map(p => p.h)) }; N = got.pieces.length;
+    SHEET_W = got.twice ? .9 : 1.15; SHEET_H = got.twice ? 1.2 : 1.15;                 // room to build in, until the solver knows the real size
+    const at = new THREE.CanvasTexture(art); Object.assign(at, { colorSpace: THREE.SRGBColorSpace, anisotropy: renderer.capabilities.getMaxAnisotropy(), flipY: false });
+    const mt = new THREE.DataTexture(mask, aw, ah, THREE.RedFormat); mt.minFilter = mt.magFilter = THREE.LinearFilter; mt.needsUpdate = true;
+    uniforms.uPage.value = at; uniforms.uMask.value = mt; uniforms.uLoose.value = 1; uniforms.uUnit.value = unit / got.scale; uniforms.uSize.value.set(aw, ah); cell.needsUpdate = true;
+    pieces = got.pieces; pieces.forEach((p, i) => { p.id = i; p.ox = p.w / 2; p.oy = p.h / 2; p.half = p.h * unit / 2; p.from0 = (Math.random() - .5) * 1.1; p.fromZ = .5; p.wait = Math.random() * .9; });
+    settle([...pieces].sort((a, b) => a.wait - b.wait));
+    for (const p of pieces) setBit(p.id, V(p.start.x, 3, .5), standing);
+    sheet.visible = false; bits.visible = true; held = false; wanted = drop = 0; button('Rebuild', false); status(`Found ${N} pieces`); go('fall', 'pile', 1.2); return true;
+  }
+
+  // ---------- saving the pieces as a picture
+  let claude = null;                                                                 // on an ordinary website a link does it; inside Claude the page has to ask
+  if (window.claude?.use) { canSave = false; window.claude.use('downloads').then(d => { claude = d; canSave = !!d; if (phase === 'pile') button('Rebuild', true); }, () => {}); }
+  async function savePieces() {
+    if (phase !== 'pile' || loose) return;
+    const g = print.getContext('2d'), d = g.getImageData(0, 0, print.width, print.height).data, big = new Uint8Array(print.width * print.height).map((_, i) => d[i * 4]);
+    const s = sheetOf([...pieces].sort((a, b) => a.sort - b.sort), big, print.width), c = Object.assign(document.createElement('canvas'), { width: s.W, height: s.H });
+    c.getContext('2d').putImageData(new ImageData(s.data, s.W, s.H), 0, 0);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png')), filename = 'shredded-pieces.png';
+    try {
+      if (claude) await claude.save({ filename, data: blob });
+      else { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+      if (phase === 'pile') status('Saved. Upload that picture any time to rebuild it.');
+    } catch (e) { if (e?.code !== 'declined' && phase === 'pile') status('The pieces could not be saved here.'); }
+  }
+  $('save').onclick = savePieces;
   $('photo').onclick = () => $('file').click();
   $('file').onchange = e => { usePhoto(e.target.files[0]); e.target.value = ''; };
   addEventListener('dragover', e => e.preventDefault());
@@ -297,6 +365,10 @@ async function start() {
       if (fed > SHEET_H * .72 && to === 'shred') move('pile', 2.6);
       if (landed === N && camT === 1) { status(`${N} pieces on the floor`); button('Rebuild', true); go('pile'); }
     }
+    if (phase === 'fall') {
+      let down = 0; for (const p of pieces) if (t > p.wait) { if (tumble(p, (t - p.wait) / (p.fall * 1.25), 1.75)) down++; }
+      if (down === N && camT === 1) { status(`${N} pieces found in that picture`); button('Rebuild', true); go('pile'); }
+    }
     if (phase === 'lift') {
       let all = true;
       for (const p of pieces) {
@@ -307,7 +379,8 @@ async function start() {
       if (all && t > 2.3) { status('Comparing torn edges'); go('think'); }
     }
     if (phase === 'think' && result && t > .7) {
-      if (result.order) { placeResult(); go('build'); }
+      if (result.order) { placeResult(); go('build', loose ? 'desk' : null, .8); }
+      else if (loose) { status('These pieces would not fit together. The solver needs every piece, upright, with ragged edges.'); button('Start over', true); go('done'); }
       else { status('The solver could not finish this one. Try shredding it again.'); button('Shred again', true); go('done'); }
     }
     if (phase === 'build') {
@@ -321,15 +394,15 @@ async function start() {
       if (n === N && camT === 1) { status(`Rebuilt in ${(result.ms / 1000).toFixed(1)} seconds of solving, after ${result.tried} starting guesses.`); button('Shred again', true); go('done'); }
     }
     if (phase === 'return') {
-      const e = ease(t / 2), p = sheetGeo.attributes.position; if (t >= 2) { drop = 0; go('idle'); button('Shred', true); status('Press Shred, or drag the page into the slot.'); }
+      const e = ease(t / 2), p = sheetGeo.attributes.position; if (t >= 2) { drop = 0; grow = 1; sheet.scale.setScalar(1); go('idle'); button('Shred', true); status('Press Shred, or upload a photo or a sheet of pieces.'); }
       else { for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(Math.PI * e) * (flat[i * 3 + 1] / SHEET_H) ** 2 * .18); p.needsUpdate = true; sheetGeo.computeVertexNormals();
-        sheet.material.clippingPlanes = []; sheet.position.set(0, lerp(.004, REST_Y + SHEET_H / 2, e) + Math.sin(Math.PI * e) * .08, lerp(DESK_Z, 0, e)); sheet.quaternion.copy(lying).slerp(standing, ease(e * 1.1)); }
+        sheet.material.clippingPlanes = []; sheet.position.set(0, lerp(.004, REST_Y + SHEET_H / 2, e) + Math.sin(Math.PI * e) * .08, lerp(DESK_Z, 0, e)); sheet.quaternion.copy(lying).slerp(standing, ease(e * 1.1)); sheet.scale.setScalar(lerp(grow, 1, e)); }
     }
-    bits.instanceMatrix.needsUpdate = true; curl.needsUpdate = true;
+    bits.count = N; below.constant = loose ? 9 : CUT; bits.instanceMatrix.needsUpdate = true; curl.needsUpdate = true;
   }
 
-  status('Press Shred, or drag the page into the slot.'); button('Shred', true);
+  status('Press Shred, or upload a photo or a sheet of pieces.'); button('Shred', true);
   let last = 0, clock = 0; const frame = dt => { clock += dt; step(dt, clock); aim(dt); renderer.render(scene, camera); };
-  if (location.hash === '#film') window.film = { frame, phase: () => phase, result: () => result && { ...result, order: result.order?.length }, check: () => solved?.filter(p => Math.hypot(p.home.x - ((p.c + .5) * CW - PAGE_W / 2) * K, p.home.z - DESK_Z - ((p.r + .5) * CH - PAGE_H / 2) * K) > 1.5 * K).length };
+  if (location.hash === '#film') window.film = { frame, phase: () => phase, result: () => result && { ...result, order: result.order?.length }, n: () => N, check: () => solved?.filter(p => Math.hypot(p.home.x - ((p.c + .5) * CW - PAGE_W / 2) * K, p.home.z - DESK_Z - ((p.r + .5) * CH - PAGE_H / 2) * K) > 1.5 * K).length };
   else renderer.setAnimationLoop(now => { const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; frame(dt); });
 }
