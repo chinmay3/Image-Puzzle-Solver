@@ -23,15 +23,16 @@ p{margin:0;max-width:18em;text-wrap:balance}
 #status{max-width:19em;font-variant-numeric:tabular-nums}
 button{pointer-events:auto;flex:none;min-width:148px;height:52px;padding:0 28px;border:0;border-radius:3px;background:var(--ink);color:#fff;font:500 17px/1 Geist,"Helvetica Neue",Arial,sans-serif;cursor:pointer;transition:background .15s,opacity .25s}
 footer div{display:flex;gap:12px}.plain{background:#fff;color:var(--ink)}button:hover{background:#333}.plain:hover{background:#ececec}button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
-button:disabled{opacity:0;pointer-events:none}#photo:disabled,#save:disabled{display:none}
+button:disabled{opacity:0;pointer-events:none}#photo:disabled,#save:disabled{display:none}#back{position:fixed;z-index:1;top:clamp(18px,3.2vw,40px);right:clamp(18px,3.2vw,40px);min-width:0;height:44px;padding:0 20px}#back[hidden]{display:none}
 @media(max-width:600px){footer{flex-direction:column;align-items:stretch}#status{max-width:none;text-align:center;min-height:3em;display:grid;align-items:end;justify-content:center}footer div button{flex:1;min-width:0;padding:0 12px}p{max-width:17em}#status{max-width:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <canvas id="view" aria-label="A printed page above a paper shredder"></canvas>
 <header><h1>Image Puzzle Solver</h1><p>Shred the page, then watch the solver put it back together.</p></header>
+<button id="back" class="plain" hidden>Back</button>
 <footer><p id="status" role="status">Loading the scene</p><div><button id="photo" class="plain" disabled>Upload</button><button id="save" class="plain" disabled>Download pieces</button><button id="go" disabled>Shred</button></div><input id="file" type="file" accept="image/*" hidden></footer>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-<script src="page-image.js?v=2"></script>
-<script src="solver.js?v=2"></script>
-<script type="module" src="scene.js?v=2"></script>
+<script src="page-image.js?v=3"></script>
+<script src="solver.js?v=3"></script>
+<script type="module" src="scene.js?v=3"></script>
 </body></html>

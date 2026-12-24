@@ -236,7 +236,7 @@ async function start() {
       solve(data, pause, p => show(Math.floor(p * 20) * 5), slide).then(r => done({ ...r, ms: worked + performance.now() - mark }), failed);
     };
     try {
-      worker = new Worker('solver.js?v=2'); let heard = false;
+      worker = new Worker('solver.js?v=3'); let heard = false;
       worker.onmessage = e => { heard = true; if ('progress' in e.data) show(e.data.progress); else done(e.data); };
       worker.onerror = e => { e.preventDefault(); if (id !== run || result) return; worker = null; heard ? failed(e.message) : here(); };
       worker.postMessage({ pieces: data, slide });
@@ -257,7 +257,7 @@ async function start() {
     o.forEach(a => { const f = slots[a.i].from; g.drawImage(f.cut, Math.round((a.x - X) * k), Math.round((a.y - Y) * k)); }); loose.joined = c;
   }
   const button = (label, on) => { $('go').textContent = label; $('go').disabled = !on; $('photo').disabled = !on || label === 'Rebuild'; $('save').disabled = !on || label !== 'Rebuild' || !!loose || !canSave; };
-  const go = (name, view, d) => { phase = name; t = 0; document.body.classList.toggle('show', !['idle', 'done'].includes(name)); if (view) move(view, d); };
+  const go = (name, view, d) => { phase = name; t = 0; document.body.classList.toggle('show', !['idle', 'done'].includes(name)); $('back').hidden = ['idle', 'return'].includes(name); if (view) move(view, d); };
   let grow = 1;                                                                      // eases a rebuilt upload to the size of a normal page
   const freshSheet = () => { makeSheet(); sheet.geometry = sheetGeo; sheet.material.map = page.value; fitPieces(); };
   function shred() {
@@ -269,14 +269,21 @@ async function start() {
     newShred(); bits.visible = true; button('Rebuild', false); status('Shredding'); canvas.style.cursor = ''; go('lower');
   }
   function rebuild() { if (phase !== 'pile') return; layOut(); solverRun(); button('Rebuild', false); status('Laying the pieces flat'); go('lift', 'desk', 2.3); }
+  function back() {                                                                 // from anywhere, to the page above the shredder
+    if (phase === 'idle' || phase === 'return') return;
+    run++; worker?.terminate(); worker = null; loose = null; SHEET_W = PAGE_W * K; SHEET_H = PAGE_H * K; grow = 1; freshSheet();
+    sheet.scale.setScalar(1); sheet.visible = true; bits.visible = false; lamp.color.set(0x555555); machine.position.x = 0; held = false; wanted = 0; drop = calm ? 0 : -1.5;
+    button('Shred', true); status('Press Shred, or upload a photo or a sheet of pieces.'); go('idle', 'start', 1.4); $('go').focus({ preventScroll: true });
+  }
+  $('back').onclick = back;
   $('go').onclick = () => phase === 'pile' ? rebuild() : shred();
 
   // ---------- the visitor's own photo, from the picker or dropped on the page
   async function usePhoto(file) {
-    if (!file || !['idle', 'done'].includes(phase)) return;
+    if (!file || !['idle', 'done', 'pile'].includes(phase)) return;
     status('Opening the picture'); const url = URL.createObjectURL(file); let img;
     try { img = await load(url); } catch { status('That file could not be opened. Try a JPEG or PNG.'); return; } finally { URL.revokeObjectURL(url); }
-    if (!['idle', 'done'].includes(phase)) return;
+    if (!['idle', 'done', 'pile'].includes(phase)) return;
     if (useSheet(img)) return;
     loose = null; readPage(img, true); freshSheet();
     bits.visible = false; sheet.visible = true; held = false; wanted = 0; drop = calm ? 0 : -1.5;   // the new print comes down from above
@@ -324,7 +331,7 @@ async function start() {
     try {
       if (claude) await claude.save({ filename, data: blob });
       else { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
-      if (phase === 'pile') status('Saved. Upload that picture any time to rebuild it.');
+      if (phase === 'pile') status('Saved. To rebuild from that picture, press Back, then Upload.');
     } catch (e) { if (e?.code !== 'declined' && phase === 'pile') status('The pieces could not be saved here.'); }
   }
   $('save').onclick = savePieces;
