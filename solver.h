@@ -49,6 +49,7 @@ struct Image {
 struct Piece {
     Image turned[4];          // straightened, in each of its four quarter turns
     double cx, cy, angle;     // where it was in the input, and how far it was tilted
+    double rough = 0;         // how far its edges stray from straight, in pixels: about 0.5 when cut straight, 2 or more when torn or curved
 };
 
 struct Placed { int piece, turn, x, y, w, h; };
@@ -88,6 +89,9 @@ public:
         best.scoreMs = t1 - best.cutMs; best.sortMs = t2 - t1; best.joinMs = t3 - t2; best.totalMs = ms();
         return best;
     }
+
+    // Only finds and straightens the pieces, without solving anything.
+    void read(const Image& input) { cutOut(input); }
 
     // The finished picture. Holes are white.
     Image draw(const Result& r) const {
@@ -182,6 +186,8 @@ private:
         tilt = std::fmod(tilt + 90, 90);
 
         Piece p;
+        box(tilt);
+        p.rough = ((u1 - u0 + 1) * (v1 - v0 + 1) - blob.size()) / (2 * (u1 - u0 + v1 - v0 + 2));
         Image out;
         double off = std::min(tilt, 90 - tilt), drift = off * M_PI / 180 * std::max(x1 - x0, y1 - y0);
         if (off < 0.3 && drift < 0.5) {                                     // not tilted: copy it as it is

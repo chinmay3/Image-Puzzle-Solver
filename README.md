@@ -55,3 +55,7 @@ The main pass is O(n² log n). Cutting, scoring and merging use threads, and sco
 | `tests/` | Quick checks |
 | `experiments/jigsaw/` | Solves a blank 144-piece jigsaw by shape alone |
 | `legacy/` | The first version of the solver and its results |
+
+## In the browser
+
+`make web` compiles the same solver to WebAssembly with [Emscripten](https://emscripten.org) (`web.cpp` is the entry point). It makes `web/puzzle.js` and `web/puzzle.wasm`, which [unshred.chinmaykhanna.com](https://unshred.chinmaykhanna.com) uses for uploaded sheets of straight-cut pieces. It runs on one thread there.
