@@ -1,0 +1,5 @@
+/solve
+*.dSYM
+__pycache__/
+.DS_Store
+/bench/generated/

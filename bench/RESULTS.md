@@ -1,35 +1,35 @@
-# Benchmark results
+# Benchmark
 
-48 generated puzzles, 3 images x [16, 36, 64, 100] pieces x ['grid', 'strips'] x ['translate', 'rotate']; solver run with 11 threads.
+**229 of 240 puzzles solved perfectly.** 99.1% of neighbouring pieces are correct. Average time: 16.6 ms (Linux x86_64, 2 cores).
 
-## Accuracy (mean over 3 images)
+Perfect means that every piece is within 3 pixels of its true place. The solver was developed on the original 48. Gap closing was added after looking at the misses in set a. Set b was cut afterwards.
 
-| pieces | cut | motion | direct | neighbor | perfect | solve s |
-|---|---|---|---|---|---|---|
-| 16 | grid | rotate | 66.7% | 94.4% | 2/3 | 0.03 max |
-| 16 | grid | translate | 100.0% | 100.0% | 3/3 | 0.04 max |
-| 16 | strips | rotate | 100.0% | 100.0% | 3/3 | 0.01 max |
-| 16 | strips | translate | 100.0% | 100.0% | 3/3 | 0.01 max |
-| 36 | grid | rotate | 22.2% | 55.6% | 0/3 | 0.09 max |
-| 36 | grid | translate | 98.1% | 97.8% | 2/3 | 0.02 max |
-| 36 | strips | rotate | 33.3% | 33.3% | 1/3 | 0.03 max |
-| 36 | strips | translate | 100.0% | 100.0% | 3/3 | 0.01 max |
-| 64 | grid | rotate | 10.4% | 23.2% | 0/3 | 0.30 max |
-| 64 | grid | translate | 100.0% | 100.0% | 3/3 | 0.04 max |
-| 64 | strips | rotate | 0.0% | 0.0% | 0/3 | 0.05 max |
-| 64 | strips | translate | 100.0% | 100.0% | 3/3 | 0.03 max |
-| 100 | grid | rotate | 16.3% | 19.8% | 0/3 | 0.89 max |
-| 100 | grid | translate | 62.7% | 93.3% | 1/3 | 0.08 max |
-| 100 | strips | rotate | 0.0% | 0.0% | 0/3 | 0.11 max |
-| 100 | strips | translate | 33.3% | 62.8% | 1/3 | 0.03 max |
+| Type | Original | Set a | Set b | Total | Average time |
+|---|---|---|---|---|---|
+| Equal, straight | 12 of 12 | 23 of 24 | 23 of 24 | 58 of 60 | 9.5 ms |
+| Uneven, straight | 12 of 12 | 23 of 24 | 22 of 24 | 57 of 60 | 12.6 ms |
+| Equal, tilted | 12 of 12 | 23 of 24 | 23 of 24 | 58 of 60 | 13.5 ms |
+| Uneven, tilted | 12 of 12 | 21 of 24 | 23 of 24 | 56 of 60 | 30.8 ms |
 
-**Overall:** perfect 25/48, mean direct 58.9%, mean neighbor 67.5%
+| Pieces | Solved | Average time | Slowest |
+|---|---|---|---|
+| 16 | 60 of 60 | 8.2 ms | 12 ms |
+| 36 | 58 of 60 | 9.7 ms | 12 ms |
+| 64 | 58 of 60 | 14.9 ms | 128 ms |
+| 100 | 53 of 60 | 33.7 ms | 363 ms |
 
-## Speed (irises, grid, rotate)
+## Missed
 
-| pieces | baseline 1T | optimized 1T | 2T | 4T | 8T | 11T | total speedup |
-|---|---|---|---|---|---|---|---|
-| 16 | 0.885s | 0.103s | 0.057s | 0.037s | 0.028s | 0.027s | 32.8x |
-| 36 | 4.280s | 0.467s | 0.239s | 0.133s | 0.096s | 0.088s | 48.6x |
-| 64 | 13.969s | 1.889s | 0.929s | 0.536s | 0.418s | 0.362s | 38.6x |
-| 100 | 32.711s | 5.719s | 2.894s | 1.520s | 1.211s | 0.969s | 33.8x |
+| Set | Picture | Type | Pieces | Correct neighbours |
+|---|---|---|---|---|
+| set a | venice | Uneven, tilted | 100 | 72% |
+| set a | bench | Uneven, straight | 36 | 74% |
+| set a | bench | Uneven, tilted | 64 | 87% |
+| set a | bench | Equal, straight | 100 | 89% |
+| set a | bench | Equal, tilted | 100 | 89% |
+| set a | bench | Uneven, tilted | 100 | 86% |
+| set b | venice | Uneven, straight | 36 | 79% |
+| set b | bench | Uneven, tilted | 64 | 62% |
+| set b | bench | Equal, straight | 100 | 89% |
+| set b | bench | Equal, tilted | 100 | 84% |
+| set b | bench | Uneven, straight | 100 | 76% |
