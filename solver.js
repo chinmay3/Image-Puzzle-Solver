@@ -1,8 +1,8 @@
 // Shredding and solving, with no drawing. A port of solve_torn.cpp to the browser.
 // The solver only ever sees loose pieces (a mask and grey values each). It is never told where they came from.
 let PAGE_W, PAGE_H, COLS, ROWS, CW, CH;         // page and piece sizes in pixels
-function setPageSize(w, h) {                    // always 108 pieces; narrow pages get fewer, wider strips
-  [COLS, ROWS] = w < 740 ? [12, 9] : [18, 6];
+function setPageSize(w, h, straight) {          // always 108 pieces: near-square ones for photos, strips for pages; narrow pages get fewer, wider strips
+  [COLS, ROWS] = straight ? w < h ? [9, 12] : [12, 9] : w < 740 ? [12, 9] : [18, 6];
   CW = Math.round(w / COLS); CH = Math.round(h / ROWS); PAGE_W = CW * COLS; PAGE_H = CH * ROWS;   // pieces must be whole pixels
 }
 setPageSize(864, 1152);
@@ -20,7 +20,8 @@ function roughLine(n, layers, rnd) {            // a ragged line: smooth noise a
   return out;
 }
 // Blade cuts run down the page, tears run across it. The outer edges of the page stay straight.
-function makeCuts(seed) {
+function makeCuts(seed, straight) {
+  if (straight) return { v: Array.from({ length: COLS + 1 }, () => new Float32Array(PAGE_H)), t: Array.from({ length: ROWS + 1 }, () => new Float32Array(PAGE_W)) };
   const rnd = random(seed), v = [], t = [];
   for (let c = 0; c <= COLS; c++) v.push(c % COLS ? roughLine(PAGE_H, [[46, 1.9], [13, 1.2], [4, .7]], rnd) : new Float32Array(PAGE_H));
   for (let r = 0; r <= ROWS; r++) t.push(r % ROWS ? roughLine(PAGE_W, [[30, 3.4], [9, 2], [3, .9]], rnd) : new Float32Array(PAGE_W));
@@ -142,6 +143,21 @@ function sheetOf(pieces, big, bigW) {           // big: grey values of the page 
   });
   return { W, H, data: out };
 }
+// The same for straight-cut pieces in colour, each lying at its own tilt. print: the page's rgba values at twice its size. at: sheet pixels per page pixel.
+// Edges are left hard: a soft edge would mix in the black background, and the solver matches by edge colour.
+function tiltedSheet(pieces, print, printW, at) {
+  const cell = Math.ceil(Math.max(...pieces.map(p => { const t = p.tilt * Math.PI / 180; return Math.max(p.w * Math.cos(t) + p.h * Math.abs(Math.sin(t)), p.h * Math.cos(t) + p.w * Math.abs(Math.sin(t))); })) * at) + 10;
+  const cols = Math.ceil(Math.sqrt(pieces.length)), W = cols * cell, H = Math.ceil(pieces.length / cols) * cell, out = new Uint8ClampedArray(W * H * 4), first = []; for (let i = 3; i < out.length; i += 4) out[i] = 255;
+  pieces.forEach((p, i) => {
+    const X = (i % cols) * cell, Y = (i / cols | 0) * cell, c = Math.cos(p.tilt * Math.PI / 180), s = Math.sin(p.tilt * Math.PI / 180), k = 2 / at, x0 = p.x * 2, y0 = p.y * 2, w = p.w * 2, h = p.h * 2;
+    for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
+      const dx = (x + .5 - cell / 2) * k, dy = (y + .5 - cell / 2) * k, u = dx * c + dy * s + w / 2, v = -dx * s + dy * c + h / 2; if (u < 0 || v < 0 || u >= w || v >= h) continue;
+      const a = Math.min(w - 1.001, Math.max(0, u - .5)), b = Math.min(h - 1.001, Math.max(0, v - .5)), ix = a | 0, iy = b | 0, fx = a - ix, fy = b - iy, q = ((y0 + iy) * printW + x0 + ix) * 4, o = ((Y + y) * W + X + x) * 4;
+      first[i] ??= o; for (let j = 0; j < 3; j++) out[o + j] = Math.max(16, (print[q + j] * (1 - fx) + print[q + 4 + j] * fx) * (1 - fy) + (print[q + printW * 4 + j] * (1 - fx) + print[q + printW * 4 + 4 + j] * fx) * fy);
+    }
+  });
+  return { W, H, data: out, first };            // first: where each piece's first pixel is, which is the order the solver finds them in
+}
 // Finds the pieces in a picture. Returns null when it is not a sheet of pieces, so it can be treated as a photo.
 function readSheet(rgba, W, H) {
   const n = W * H, lum = new Uint8Array(n); for (let i = 0; i < n; i++) lum[i] = rgba[i * 4] * .299 + rgba[i * 4 + 1] * .587 + rgba[i * 4 + 2] * .114 + .5;
@@ -190,4 +206,4 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
   const r = await solve(e.data.pieces, undefined, p => { p = Math.floor(p * 20) * 5; if (p !== last) postMessage({ progress: last = p }); }, e.data.slide);
   postMessage({ ...r, ms: performance.now() - t });
 };
-if (typeof module !== 'undefined') module.exports = { makeCuts, cutPieces, solve, random, setPageSize, sheetOf, readSheet, size: () => [PAGE_W, PAGE_H] };
+if (typeof module !== 'undefined') module.exports = { makeCuts, cutPieces, solve, random, setPageSize, sheetOf, tiltedSheet, readSheet, size: () => [PAGE_W, PAGE_H] };

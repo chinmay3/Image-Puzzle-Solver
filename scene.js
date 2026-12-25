@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-/* global makeCuts, cutPieces, sheetOf, readSheet, solve, setPageSize, COLS, ROWS, CW, CH, PAGE_W, PAGE_H, PAGE_IMAGE */
+/* global makeCuts, cutPieces, sheetOf, tiltedSheet, readSheet, solve, setPageSize, COLS, ROWS, CW, CH, PAGE_W, PAGE_H, PAGE_IMAGE */
 
 const $ = id => document.getElementById(id), status = t => { if ($('status').textContent !== t) $('status').textContent = t; };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const MOST = 220, M = 12, K = .9 / 864;                            // K: metres per page pixel, so a full page is 0.9 x 1.2 m
+const TILT = 25, MOST = 220, M = 12, K = .9 / 864;                            // K: metres per page pixel, so a full page is 0.9 x 1.2 m
 let N = 108;                                                    // pieces on show
 let SHEET_W, SHEET_H;                                           // size of the current page in metres
 const TOP = 1.13, EXIT = .87, CUT = 1.0;  // heights of the shredder's slot, outlet and blades
@@ -31,14 +31,15 @@ async function start() {
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), .03).texture; scene.environmentIntensity = .42;
 
   // The page on show: the built-in report, or a photo the visitor picks. A photo is only ever drawn here, in the browser.
-  let grey, print; const page = { value: null };
+  let grey, print, straight = false; const page = { value: null };
   const load = async src => { const i = new Image(); i.src = src; await i.decode(); return i; };
-  function readPage(img, isPhoto, colour) {
+  function readPage(img, isPhoto, colour) {                                            // colour pages are cut straight, black and white ones are torn
+    straight = !!colour;
     const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height, ratio = clamp(w0 / h0, .5, 2);
-    const w1 = Math.min(864, 1152 * ratio); setPageSize(w1, w1 / ratio); const w = PAGE_W, h = PAGE_H; SHEET_W = w * K; SHEET_H = h * K;
+    const w1 = Math.min(864, 1152 * ratio); setPageSize(w1, w1 / ratio, straight); const w = PAGE_W, h = PAGE_H; SHEET_W = w * K; SHEET_H = h * K;
     const draw = scale => {
-      const c = Object.assign(document.createElement('canvas'), { width: w * scale, height: h * scale }), g = c.getContext('2d', { willReadFrequently: scale === 1 }), m = isPhoto ? 26 * scale : 0;
-      const f = Math.min((c.width - 2 * m) / w0, (c.height - 2 * m) / h0), dw = w0 * f, dh = h0 * f;
+      const c = Object.assign(document.createElement('canvas'), { width: w * scale, height: h * scale }), g = c.getContext('2d', { willReadFrequently: scale === 1 }), m = isPhoto && !colour ? 26 * scale : 0;
+      const f = Math[colour ? 'max' : 'min']((c.width - 2 * m) / w0, (c.height - 2 * m) / h0), dw = w0 * f, dh = h0 * f;
       g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
       if (colour && scale > 1) return [c];
       const d = g.getImageData(0, 0, c.width, c.height), p = d.data;                 // print it in black and white
@@ -139,8 +140,9 @@ async function start() {
   const crowded = (w, h) => narrow() || (innerWidth - w * (innerHeight - 100) / h) / 2 < 345;   // no room beside the subject for words and buttons
   let loose = null;                                                                 // set while the pieces came from an uploaded sheet
   function grid() {                                                                 // two blocks of loose pieces, either side of the page
-    const long = tall(), half = Math.ceil(N / 2), sx = (loose ? loose.w * loose.unit : CW * K) + .028, sy = (loose ? loose.h * loose.unit : CH * K) + .036;
-    const cols = loose ? Math.max(1, long ? Math.floor(1.38 / sx) : Math.ceil(half * sy / 1.56)) : long ? COLS : COLS / 2, rows = Math.ceil(half / cols);
+    const long = tall(), half = Math.ceil(N / 2), tip = TILT * Math.PI / 180, lean = !loose && straight;
+    const sx = loose ? loose.w * loose.unit + .028 : lean ? (CW * Math.cos(tip) + CH * Math.sin(tip)) * K + .008 : CW * K + .028, sy = loose ? loose.h * loose.unit + .036 : lean ? (CH * Math.cos(tip) + CW * Math.sin(tip)) * K + .008 : CH * K + .036;
+    const cols = loose ? Math.max(1, long ? Math.floor(1.38 / sx) : Math.ceil(half * sy / 1.56)) : long ? COLS : Math.ceil(COLS / 2), rows = Math.ceil(half / cols);
     const off = long ? SHEET_H / 2 + .05 + rows * sy / 2 : SHEET_W / 2 + .06 + cols * sx / 2;
     return { long, half, cols, rows, sx, sy, off, w: long ? Math.max(cols * sx, SHEET_W) + .1 : 2 * off + cols * sx + .1, h: long ? 2 * off + rows * sy : Math.max(rows * sy, SHEET_H) + .06 };
   }
@@ -169,10 +171,10 @@ async function start() {
   const lying = Q(-Math.PI / 2, 0, 0), flatAt = (deg, tip = 0) => Q(-Math.PI / 2 - tip, -deg * Math.PI / 180, 0), standing = Q(0, 0, 0);
 
   function newShred() {
-    const cuts = makeCuts(Math.random() * 2 ** 31 | 0), rnd = Math.random;
+    const cuts = makeCuts(Math.random() * 2 ** 31 | 0, straight), rnd = Math.random;
     [[uniforms.uV.value, cuts.v, PAGE_H], [uniforms.uT.value, cuts.t, PAGE_W]].forEach(([tex, a, w]) => { a.forEach((l, r) => l.forEach((v, i) => tex.image.data[r * w + i] = THREE.DataUtils.toHalfFloat(v))); tex.needsUpdate = true; });
     loose = null; pieces = cutPieces(cuts, grey);
-    pieces.forEach((p, i) => { p.id = i; p.hang = rnd() * .16; p.ox = (p.c + .5) * CW - p.x; p.oy = (p.r + .5) * CH - p.y; p.from0 = ((p.c + .5) * CW - PAGE_W / 2) * K; p.half = CH * K / 2; });
+    pieces.forEach((p, i) => { p.id = i; p.hang = rnd() * .16; p.ox = (p.c + .5) * CW - p.x; p.oy = (p.r + .5) * CH - p.y; p.from0 = ((p.c + .5) * CW - PAGE_W / 2) * K; p.half = CH * K / 2; if (straight) p.slotTurn = p.tilt = (rnd() - .5) * 2 * TILT; });
     settle([...pieces].sort((a, b) => b.r - a.r || a.hang - b.hang));
   }
   function settle(order) {
@@ -226,12 +228,19 @@ async function start() {
     });
   }
   // The solver works on its own thread. If the browser will not start one, it runs here in short turns instead.
-  let run = 0, worker;
+  let run = 0, worker; const cutStraight = () => loose ? loose.straight : straight;
   function solverRun() {
     solved = result = null; const id = ++run, done = r => { if (id === run && !result) { result = r; worker?.terminate(); worker = null; clearTimeout(limit); } };
     const failed = why => { console.error(why); done({ order: null }); }, limit = setTimeout(() => failed('The solver ran out of time'), 60000);
     if (loose?.straight) {                                                           // the C++ solver already holds these pieces
       const w = worker = loose.worker; w.onmessage = e => done(e.data); w.onerror = e => { e.preventDefault(); failed(e.message); }; w.postMessage({ solve: true }); return;
+    }
+    if (cutStraight()) {                                                             // lay the pieces out in shuffled order, so nothing gives their places away
+      try {
+        const w = worker = new Worker('straight.js?v=5'), d = print.getContext('2d').getImageData(0, 0, print.width, print.height).data;
+        w.onmessage = e => done(e.data); w.onerror = e => { e.preventDefault(); failed(e.message); }; w.postMessage({ shred: { pieces: slots.map(({ x, y, w, h, tilt }) => ({ x, y, w, h, tilt })), print: d, printW: print.width } });
+      } catch (e) { failed(e); }
+      return;
     }
     const slide = loose && !loose.exact ? 34 : 20, data = slots.map(({ w, h, mask, grey }) => ({ w, h, mask, grey })), show = p => { if (id === run && phase === 'think') status(`Comparing torn edges, ${p}%`); };
     const here = () => {
@@ -240,18 +249,18 @@ async function start() {
       solve(data, pause, p => show(Math.floor(p * 20) * 5), slide).then(r => done({ ...r, ms: worked + performance.now() - mark }), failed);
     };
     try {
-      worker = new Worker('solver.js?v=4'); let heard = false;
+      worker = new Worker('solver.js?v=5'); let heard = false;
       worker.onmessage = e => { heard = true; if ('progress' in e.data) show(e.data.progress); else done(e.data); };
       worker.onerror = e => { e.preventDefault(); if (id !== run || result) return; worker = null; heard ? failed(e.message) : here(); };
       worker.postMessage({ pieces: data, slide });
     } catch { worker = null; here(); }
   }
   function placeResult() {                                                           // turn the solver's answer into places on the floor
-    if (loose?.straight) {
-      const o = result.order, { width: wide, height: high } = result, U = loose.unit; SHEET_W = wide * U; SHEET_H = high * U;
-      const c = loose.joined = Object.assign(document.createElement('canvas'), { width: wide, height: high }), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, wide, high);
+    if (cutStraight()) {
+      const o = result.order, { width: wide, height: high } = result, U = loose ? loose.unit : K; if (loose) SHEET_W = wide * U, SHEET_H = high * U;
+      const c = Object.assign(document.createElement('canvas'), { width: wide, height: high }), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, wide, high); if (loose) loose.joined = c;
       solved = o.map(a => {
-        const p = pieces[a.i], x = a.x + a.w / 2, y = a.y + a.h / 2; g.setTransform(1, 0, 0, 1, x, y); g.rotate(a.turn * Math.PI / 2); g.drawImage(p.from.cut, -p.w / 2, -p.h / 2);
+        const p = (loose ? pieces : slots)[a.i], x = a.x + a.w / 2, y = a.y + a.h / 2; if (loose) { g.setTransform(1, 0, 0, 1, x, y); g.rotate(a.turn * Math.PI / 2); g.drawImage(p.from.cut, -p.w / 2, -p.h / 2); }
         p.home = V((x - wide / 2) * U, .004, DESK_Z + (y - high / 2) * U); p.turnBy = (a.turn * 90 - p.slotTurn + 540) % 360 - 180; return p;
       });
       timeline(); return;
@@ -301,11 +310,15 @@ async function start() {
     try { img = await load(url); } catch { status('That file could not be opened. Try a JPEG or PNG.'); return; } finally { URL.revokeObjectURL(url); }
     if (!['idle', 'done', 'pile'].includes(phase)) return;
     const sheetData = pixelsOf(img); if (await useStraight(sheetData) || useSheet(sheetData)) return;
-    loose?.worker?.terminate(); loose = null; readPage(img, true); freshSheet();
+    loose?.worker?.terminate(); loose = null; const text = isDocument(img); readPage(img, true, !text); freshSheet();
     bits.visible = false; sheet.visible = true; held = false; wanted = 0; drop = calm ? 0 : -1.5;   // the new print comes down from above
-    button('Shred', true); status('Photo ready. It stays in this browser.'); go('idle', 'start', 1.4);
+    button('Shred', true); status(text ? 'This looks like a document, so it will be torn. It stays in this browser.' : 'Photo ready. It stays in this browser.'); go('idle', 'start', 1.4);
   }
   // An uploaded sheet of loose pieces: read them out, and drop them on the floor. Nothing about their places is known.
+  function isDocument(img) {                                                         // mostly blank paper: straight cuts through white leave nothing to match, but tears do
+    const c = Object.assign(document.createElement('canvas'), { width: 100, height: 100 }), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 100, 100); g.drawImage(img, 0, 0, 100, 100);
+    const d = g.getImageData(0, 0, 100, 100).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.min(d[i], d[i + 1], d[i + 2]) > 222) n++; return n > 5000;
+  }
   function pixelsOf(img) {
     const f = Math.min(1, 4000 / Math.max(img.naturalWidth, img.naturalHeight)), W = Math.round(img.naturalWidth * f), H = Math.round(img.naturalHeight * f);
     const c = Object.assign(document.createElement('canvas'), { width: W, height: H }), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, W, H); return { data: g.getImageData(0, 0, W, H).data, W, H };
@@ -316,7 +329,7 @@ async function start() {
     for (let x = 0; x < W; x++) { look(x); look((H - 1) * W + x); } for (let y = 0; y < H; y++) { look(y * W); look(y * W + W - 1); }
     if (lit > (W + H) * .06) return false;                                           // a sheet is black all the way round
     let w; const before = phase, got = await new Promise(ok => {
-      setTimeout(ok, 20000); try { w = new Worker('straight.js?v=4'); w.onmessage = e => ok(e.data); w.onerror = e => { e.preventDefault(); console.error(e.message); ok(); }; w.postMessage({ data, W, H }); } catch (e) { console.error(e); ok(); }
+      setTimeout(ok, 20000); try { w = new Worker('straight.js?v=5'); w.onmessage = e => ok(e.data); w.onerror = e => { e.preventDefault(); console.error(e.message); ok(); }; w.postMessage({ data, W, H }); } catch (e) { console.error(e); ok(); }
     });
     if (!got?.straight) { w?.terminate(); return false; }
     if (phase !== before) { w.terminate(); return true; }                            // the visitor has moved on
@@ -356,8 +369,8 @@ async function start() {
   if (window.claude?.use) { canSave = false; window.claude.use('downloads').then(d => { claude = d; canSave = !!d; if (phase === 'pile') button('Rebuild', true); }, () => {}); }
   async function savePieces() {
     if (phase !== 'pile' || loose) return;
-    const g = print.getContext('2d'), d = g.getImageData(0, 0, print.width, print.height).data, big = new Uint8Array(print.width * print.height).map((_, i) => d[i * 4] * .299 + d[i * 4 + 1] * .587 + d[i * 4 + 2] * .114 + .5);
-    const s = sheetOf([...pieces].sort((a, b) => a.sort - b.sort), big, print.width), c = Object.assign(document.createElement('canvas'), { width: s.W, height: s.H });
+    const g = print.getContext('2d'), d = g.getImageData(0, 0, print.width, print.height).data, mixed = [...pieces].sort((a, b) => a.sort - b.sort), big = new Uint8Array(print.width * print.height).map((_, i) => d[i * 4] * .299 + d[i * 4 + 1] * .587 + d[i * 4 + 2] * .114 + .5);
+    const s = straight ? tiltedSheet(mixed, d, print.width, 2) : sheetOf(mixed, big, print.width), c = Object.assign(document.createElement('canvas'), { width: s.W, height: s.H });
     c.getContext('2d').putImageData(new ImageData(s.data, s.W, s.H), 0, 0);
     const blob = await new Promise(r => c.toBlob(r, 'image/png')), filename = 'shredded-pieces.png';
     try {
@@ -415,7 +428,7 @@ async function start() {
         const P = p.land.clone().lerp(p.slot, e); P.y += Math.sin(Math.PI * e) * (.22 + p.sort * .16);
         setBit(p.id, P, p.rest.clone().slerp(p.lie, ease(k * 1.15)), p.bend * (1 - e), p.twist * (1 - e));
       }
-      if (all && t > 2.3) { status(loose?.straight ? 'Matching colors along the edges' : 'Comparing torn edges'); go('think'); }
+      if (all && t > 2.3) { status(cutStraight() ? 'Matching colors along the edges' : 'Comparing torn edges'); go('think'); }
     }
     if (phase === 'think' && result && t > .7) {
       if (result.order) { placeResult(); go('build', loose ? 'desk' : null, .8); }
@@ -431,7 +444,7 @@ async function start() {
       status(`${n} of ${N} pieces placed`);
       if (t > solved.end - 1.1 && to === 'desk') move('done', 1.9);
       if (n === solved.length && camT === 1) {
-        status(!loose?.straight ? `Rebuilt in ${(result.ms / 1000).toFixed(1)} seconds of solving, after ${result.tried} starting guesses.` : result.complete ? `Solved in ${result.ms < 1000 ? Math.max(1, Math.round(result.ms)) + ' milliseconds' : (result.ms / 1000).toFixed(1) + ' seconds'}, by matching colors.`
+        status(!cutStraight() ? `Rebuilt in ${(result.ms / 1000).toFixed(1)} seconds of solving, after ${result.tried} starting guesses.` : result.complete ? `Solved in ${result.ms < 1000 ? Math.max(1, Math.round(result.ms)) + ' milliseconds' : (result.ms / 1000).toFixed(1) + ' seconds'}, by matching colors.`
           : n < N ? `Placed ${n} of ${N} pieces. The rest did not fit.` : 'Every piece is placed, but they do not make a full rectangle.'); button('Shred again', true); go('done'); }
     }
     if (phase === 'return') {
