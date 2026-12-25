@@ -143,13 +143,13 @@ function sheetOf(pieces, big, bigW) {           // big: grey values of the page 
   });
   return { W, H, data: out };
 }
-// The same for straight-cut pieces in colour, each lying at its own tilt. print: the page's rgba values at twice its size. at: sheet pixels per page pixel.
+// The same for straight-cut pieces in colour, each lying at its own tilt. print: rgba values, at density times the size of the pieces. at: sheet pixels per page pixel.
 // Edges are left hard: a soft edge would mix in the black background, and the solver matches by edge colour.
-function tiltedSheet(pieces, print, printW, at) {
-  const cell = Math.ceil(Math.max(...pieces.map(p => { const t = p.tilt * Math.PI / 180; return Math.max(p.w * Math.cos(t) + p.h * Math.abs(Math.sin(t)), p.h * Math.cos(t) + p.w * Math.abs(Math.sin(t))); })) * at) + 10;
+function tiltedSheet(pieces, print, printW, at, density = 2) {
+  const cell = Math.ceil(Math.max(...pieces.map(p => { const t = p.tilt * Math.PI / 180; const c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t)); return Math.max(p.w * c + p.h * s, p.h * c + p.w * s); })) * at) + 10;
   const cols = Math.ceil(Math.sqrt(pieces.length)), W = cols * cell, H = Math.ceil(pieces.length / cols) * cell, out = new Uint8ClampedArray(W * H * 4), first = []; for (let i = 3; i < out.length; i += 4) out[i] = 255;
   pieces.forEach((p, i) => {
-    const X = (i % cols) * cell, Y = (i / cols | 0) * cell, c = Math.cos(p.tilt * Math.PI / 180), s = Math.sin(p.tilt * Math.PI / 180), k = 2 / at, x0 = p.x * 2, y0 = p.y * 2, w = p.w * 2, h = p.h * 2;
+    const X = (i % cols) * cell, Y = (i / cols | 0) * cell, c = Math.cos(p.tilt * Math.PI / 180), s = Math.sin(p.tilt * Math.PI / 180), k = density / at, x0 = p.x * density, y0 = p.y * density, w = p.w * density, h = p.h * density;
     for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
       const dx = (x + .5 - cell / 2) * k, dy = (y + .5 - cell / 2) * k, u = dx * c + dy * s + w / 2, v = -dx * s + dy * c + h / 2; if (u < 0 || v < 0 || u >= w || v >= h) continue;
       const a = Math.min(w - 1.001, Math.max(0, u - .5)), b = Math.min(h - 1.001, Math.max(0, v - .5)), ix = a | 0, iy = b | 0, fx = a - ix, fy = b - iy, q = ((y0 + iy) * printW + x0 + ix) * 4, o = ((Y + y) * W + X + x) * 4;

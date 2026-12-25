@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { showMath } from './math.js?v=6';
 /* global makeCuts, cutPieces, sheetOf, tiltedSheet, readSheet, solve, setPageSize, COLS, ROWS, CW, CH, PAGE_W, PAGE_H, PAGE_IMAGE */
 
 const $ = id => document.getElementById(id), status = t => { if ($('status').textContent !== t) $('status').textContent = t; };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const TILT = 25, MOST = 220, M = 12, K = .9 / 864;                            // K: metres per page pixel, so a full page is 0.9 x 1.2 m
+const MOST = 220, M = 12, K = .9 / 864;                            // K: metres per page pixel, so a full page is 0.9 x 1.2 m
 let N = 108;                                                    // pieces on show
 let SHEET_W, SHEET_H;                                           // size of the current page in metres
 const TOP = 1.13, EXIT = .87, CUT = 1.0;  // heights of the shredder's slot, outlet and blades
@@ -132,16 +133,31 @@ async function start() {
   bits.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }); bits.customDepthMaterial.onBeforeCompile = patch(true);
   bits.castShadow = bits.receiveShadow = true; bits.frustumCulled = false; bits.visible = false; scene.add(bits);
   const mat = new THREE.Matrix4(), one = V(1, 1, 1);
-  const setBit = (i, p, q, bend = 0, twist = 0) => { bits.setMatrixAt(i, mat.compose(p, q, one)); curl.setXY(i, bend, twist); };
+  const setBit = (i, p, q, bend = 0, twist = 0, size = 1) => { bits.setMatrixAt(i, mat.compose(p, q, one.setScalar(size))); curl.setXY(i, bend, twist); };
+
+  // black borders shown around the pieces the math is talking about
+  const frames = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x0b0b0b }), MOST); frames.frustumCulled = false; frames.visible = false; scene.add(frames);
+
+  // ---------- bucket: scoop the pieces up, shake them, throw them back down
+  const bucket = new THREE.Group(), HOLD = V(0, .46, .95), DEEP = .5; bucket.visible = false; scene.add(bucket);
+  {
+    const wall = [[0, -.25], [.235, -.25], [.25, -.235], [.325, .25], [.313, .25], [.24, -.225], [0, -.225]].map(p => new THREE.Vector2(...p));
+    const body = new THREE.Mesh(new THREE.LatheGeometry(wall, 72), new THREE.MeshStandardMaterial({ color: 0x161616, roughness: .4, metalness: .25, side: THREE.DoubleSide })); body.castShadow = body.receiveShadow = true;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(.322, .011, 12, 90), steel); rim.rotation.x = Math.PI / 2; rim.position.y = DEEP / 2; rim.castShadow = true;
+    const grip = new THREE.Mesh(new THREE.TorusGeometry(.328, .007, 10, 60, Math.PI), steel); grip.position.y = DEEP / 2 - .03; grip.rotation.x = -1.25; grip.castShadow = true; bucket.add(body, rim, grip);
+  }
+  let bucketIn = 0, bucketGoal = 0, stir = 0, stirred = 0, grab = null, speed = 0; const hand = HOLD.clone(), pull = HOLD.clone(), tumbler = new THREE.Quaternion(), upAxis = V(0, 0, 0);
 
   // ---------- camera: each view is a centre, an angle, and the width and height that must fit
   // t and b keep that many pixels clear at the top and bottom for the words and the button
   const tall = () => innerWidth / innerHeight < .9, narrow = () => innerWidth < 1000 || tall(), foot = () => innerWidth <= 600 ? 150 : 96;
   const crowded = (w, h) => narrow() || (innerWidth - w * (innerHeight - 100) / h) / 2 < 345;   // no room beside the subject for words and buttons
+  const small = () => innerWidth < 900, beside = () => play && !small() ? 380 : 0, under = () => play && small() ? innerHeight * .42 : 0;   // room taken by the math panel
+  let play = null;                                                                  // the replay of a finished solve: how far it is, and whether it is running
   let loose = null;                                                                 // set while the pieces came from an uploaded sheet
   function grid() {                                                                 // two blocks of loose pieces, either side of the page
-    const long = tall(), half = Math.ceil(N / 2), tip = TILT * Math.PI / 180, lean = !loose && straight;
-    const sx = loose ? loose.w * loose.unit + .028 : lean ? (CW * Math.cos(tip) + CH * Math.sin(tip)) * K + .008 : CW * K + .028, sy = loose ? loose.h * loose.unit + .036 : lean ? (CH * Math.cos(tip) + CW * Math.sin(tip)) * K + .008 : CH * K + .036;
+    const long = tall(), half = Math.ceil(N / 2), any = cutStraight() && !loose?.tidy, d = any && (loose ? loose.diag * loose.unit : Math.hypot(CW, CH) * K) + .008;   // tilted pieces need room for their corners
+    const sx = any ? d : loose ? loose.w * loose.unit + .028 : CW * K + .028, sy = any ? d : loose ? loose.h * loose.unit + .036 : CH * K + .036;
     const cols = loose ? Math.max(1, long ? Math.floor(1.38 / sx) : Math.ceil(half * sy / 1.56)) : long ? COLS : Math.ceil(COLS / 2), rows = Math.ceil(half / cols);
     const off = long ? SHEET_H / 2 + .05 + rows * sy / 2 : SHEET_W / 2 + .06 + cols * sx / 2;
     return { long, half, cols, rows, sx, sy, off, w: long ? Math.max(cols * sx, SHEET_W) + .1 : 2 * off + cols * sx + .1, h: long ? 2 * off + rows * sy : Math.max(rows * sy, SHEET_H) + .06 };
@@ -150,17 +166,18 @@ async function start() {
     start: () => ({ c: V(0, (REST_Y + SHEET_H + .05) / 2, 0), up: 7, w: 1.6, h: REST_Y + SHEET_H + .19, ...(crowded(1.3, REST_Y + SHEET_H + .19) ? { t: 118, b: foot() } : { t: 30, b: 30 }) }),
     shred: () => ({ c: V(0, .78, .15), up: 10, w: 1.7, h: 1.95, t: 20, b: narrow() ? foot() : 50 }),
     pile: () => ({ c: V(0, .06, .6), up: 40, w: 1.8, h: 1.35, t: 20, b: foot() }),
-    desk: () => ({ c: V(0, 0, DESK_Z), up: 89.4, w: grid().w, h: grid().h, t: 24, b: foot() }),
-    done: () => ({ c: V(0, 0, DESK_Z), up: 89.4, w: SHEET_W + .1, h: SHEET_H + .04, ...(crowded(SHEET_W, SHEET_H + .04) ? { t: 122, b: foot() + 14 } : { t: 54, b: 54 }) }),
+    bucket: () => ({ c: V(0, .42, .8), up: 26, w: 2, h: 1.35, t: 20, b: foot() }),
+    desk: () => ({ c: V(0, 0, DESK_Z), up: 89.4, w: grid().w, h: grid().h, t: 24, b: foot() + under(), r: beside() }),
+    done: () => ({ c: V(0, 0, DESK_Z), up: 89.4, w: SHEET_W + .1, h: SHEET_H + .04, ...(play ? { t: 40, b: foot() + under(), r: beside() } : crowded(SHEET_W, SHEET_H + .04) ? { t: 122, b: foot() + 14 } : { t: 54, b: 54 }) }),
   };
   let cam = views.start(), from = cam, to = 'start', camT = 1, camD = 1;
   const move = (name, d) => { from = cam; to = name; camT = 0; camD = calm ? .01 : d; };
   function aim(dt) {
     camT = Math.min(1, camT + dt / camD); const e = ease(camT), b = views[to]();
-    cam = { c: from.c.clone().lerp(b.c, e), up: lerp(from.up, b.up, e), w: lerp(from.w, b.w, e), h: lerp(from.h, b.h, e), t: lerp(from.t, b.t, e), b: lerp(from.b, b.b, e) };
-    const half = Math.tan(camera.fov * Math.PI / 360), d = Math.max(cam.h / 2 / half * innerHeight / (innerHeight - cam.t - cam.b), cam.w / 2 / half / camera.aspect), a = cam.up * Math.PI / 180;
+    cam = { c: from.c.clone().lerp(b.c, e), up: lerp(from.up, b.up, e), w: lerp(from.w, b.w, e), h: lerp(from.h, b.h, e), t: lerp(from.t, b.t, e), b: lerp(from.b, b.b, e), r: lerp(from.r || 0, b.r || 0, e) };
+    const half = Math.tan(camera.fov * Math.PI / 360), d = Math.max(cam.h / 2 / half * innerHeight / (innerHeight - cam.t - cam.b), cam.w / 2 / half / camera.aspect * innerWidth / (innerWidth - cam.r)), a = cam.up * Math.PI / 180;
     camera.position.set(cam.c.x, cam.c.y + Math.sin(a) * d, cam.c.z + Math.cos(a) * d); camera.lookAt(cam.c);
-    camera.setViewOffset(innerWidth, innerHeight, 0, (cam.b - cam.t) / 2, innerWidth, innerHeight);
+    camera.setViewOffset(innerWidth, innerHeight, cam.r / 2, (cam.b - cam.t) / 2, innerWidth, innerHeight);
   }
   const resize = () => { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
   addEventListener('resize', resize); resize();
@@ -173,17 +190,18 @@ async function start() {
   function newShred() {
     const cuts = makeCuts(Math.random() * 2 ** 31 | 0, straight), rnd = Math.random;
     [[uniforms.uV.value, cuts.v, PAGE_H], [uniforms.uT.value, cuts.t, PAGE_W]].forEach(([tex, a, w]) => { a.forEach((l, r) => l.forEach((v, i) => tex.image.data[r * w + i] = THREE.DataUtils.toHalfFloat(v))); tex.needsUpdate = true; });
-    loose = null; pieces = cutPieces(cuts, grey);
-    pieces.forEach((p, i) => { p.id = i; p.hang = rnd() * .16; p.ox = (p.c + .5) * CW - p.x; p.oy = (p.r + .5) * CH - p.y; p.from0 = ((p.c + .5) * CW - PAGE_W / 2) * K; p.half = CH * K / 2; if (straight) p.slotTurn = p.tilt = (rnd() - .5) * 2 * TILT; });
+    loose = play = null; pieces = cutPieces(cuts, grey);
+    pieces.forEach((p, i) => { p.id = i; p.hang = rnd() * .16; p.ox = (p.c + .5) * CW - p.x; p.oy = (p.r + .5) * CH - p.y; p.from0 = ((p.c + .5) * CW - PAGE_W / 2) * K; p.half = CH * K / 2; });
     settle([...pieces].sort((a, b) => b.r - a.r || a.hang - b.hang));
   }
-  function settle(order) {
+  function settle(order, wide = 1) {                                                // a straight-cut piece is solved at exactly the angle it lands at
     const rnd = Math.random, gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) * .87;
     // where each piece comes to rest, stacked on whatever is already there
     const G = .03, heap = new Map();
     for (const p of order) {
-      const x0 = p.from0, yaw = rnd() * Math.PI * 2, back = rnd() < .22;
-      let x = clamp(x0 * .62 + gauss() * .42, -1, 1), z = clamp(.52 + gauss() * .42, .12, 1.15);
+      const x0 = p.from0, yaw = p.given === undefined ? rnd() * Math.PI * 2 : -p.given * Math.PI / 180, back = rnd() < .22;
+      p.tilt = ((-yaw * 180 / Math.PI) % 360 + 360) % 360; if (cutStraight()) p.slotTurn = loose?.tidy ? p.w > p.h ? 90 : 0 : p.tilt;
+      let x = clamp(x0 * .62 + gauss() * .42 * wide, -1.1, 1.1), z = clamp(.52 + gauss() * .42 * wide, .12, 1.2);
       if (Math.abs(Math.abs(x) - .57) < .14 && z < .42) z += .35;                    // keep clear of the feet
       const cells = []; let h = 0;
       for (let a = -.09; a <= .09; a += .03) for (let b = -.02; b <= .02; b += .02) {
@@ -233,11 +251,11 @@ async function start() {
     solved = result = null; const id = ++run, done = r => { if (id === run && !result) { result = r; worker?.terminate(); worker = null; clearTimeout(limit); } };
     const failed = why => { console.error(why); done({ order: null }); }, limit = setTimeout(() => failed('The solver ran out of time'), 60000);
     if (loose?.straight) {                                                           // the C++ solver already holds these pieces
-      const w = worker = loose.worker; w.onmessage = e => done(e.data); w.onerror = e => { e.preventDefault(); failed(e.message); }; w.postMessage({ solve: true }); return;
+      const w = worker = loose.worker; w.onmessage = e => done(e.data); w.onerror = e => { e.preventDefault(); failed(e.message); }; w.postMessage(loose.mixed ? { tilts: pieces.map(p => p.tilt) } : { solve: true }); return;
     }
     if (cutStraight()) {                                                             // lay the pieces out in shuffled order, so nothing gives their places away
       try {
-        const w = worker = new Worker('straight.js?v=5'), d = print.getContext('2d').getImageData(0, 0, print.width, print.height).data;
+        const w = worker = new Worker('straight.js?v=6'), d = print.getContext('2d').getImageData(0, 0, print.width, print.height).data;
         w.onmessage = e => done(e.data); w.onerror = e => { e.preventDefault(); failed(e.message); }; w.postMessage({ shred: { pieces: slots.map(({ x, y, w, h, tilt }) => ({ x, y, w, h, tilt })), print: d, printW: print.width } });
       } catch (e) { failed(e); }
       return;
@@ -249,7 +267,7 @@ async function start() {
       solve(data, pause, p => show(Math.floor(p * 20) * 5), slide).then(r => done({ ...r, ms: worked + performance.now() - mark }), failed);
     };
     try {
-      worker = new Worker('solver.js?v=5'); let heard = false;
+      worker = new Worker('solver.js?v=6'); let heard = false;
       worker.onmessage = e => { heard = true; if ('progress' in e.data) show(e.data.progress); else done(e.data); };
       worker.onerror = e => { e.preventDefault(); if (id !== run || result) return; worker = null; heard ? failed(e.message) : here(); };
       worker.postMessage({ pieces: data, slide });
@@ -261,9 +279,9 @@ async function start() {
       const c = Object.assign(document.createElement('canvas'), { width: wide, height: high }), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, wide, high); if (loose) loose.joined = c;
       solved = o.map(a => {
         const p = (loose ? pieces : slots)[a.i], x = a.x + a.w / 2, y = a.y + a.h / 2; if (loose) { g.setTransform(1, 0, 0, 1, x, y); g.rotate(a.turn * Math.PI / 2); g.drawImage(p.from.cut, -p.w / 2, -p.h / 2); }
-        p.home = V((x - wide / 2) * U, .004, DESK_Z + (y - high / 2) * U); p.turnBy = (a.turn * 90 - p.slotTurn + 540) % 360 - 180; return p;
+        p.home = V((x - wide / 2) * U, .004, DESK_Z + (y - high / 2) * U); p.spot = a; p.turnBy = (a.turn * 90 - (loose?.tidy ? p.slotTurn : result.found[a.i].flat) + 540) % 360 - 180; return p;
       });
-      timeline(); return;
+      startReplay(); return;
     }
     const o = result.order, X = Math.min(...o.map(a => a.x)), Y = Math.min(...o.map(a => a.y));
     const U = loose ? loose.unit : K, wide = loose ? Math.max(...o.map(a => a.x + slots[a.i].w)) - X : PAGE_W, high = loose ? Math.max(...o.map(a => a.y + slots[a.i].h)) - Y : PAGE_H;
@@ -272,6 +290,64 @@ async function start() {
       p.home = V((a.x - X + p.ox - wide / 2) * U, .004, DESK_Z + (a.y - Y + p.oy - high / 2) * U); return p; });
     timeline();
   }
+  // ---------- replaying the solve, by itself or with the progress bar. Position 0 to N finds the pieces, N + 1 compares them, and then every join is one step.
+  function startReplay() {
+    const list = loose ? pieces : slots, steps = result.steps; pieces.forEach(p => { p.sk = p.bk = 0; p.joinAt = Infinity; });
+    list.forEach((p, i) => { const f = result.found[i]; p.scanAt = f.number; p.flat = loose?.tidy ? p.slotTurn : f.flat; });
+    steps.forEach((s, k) => [s.a, s.b, s.piece].forEach(q => { if (q) list[q.i].joinAt = Math.min(list[q.i].joinAt, N + 2 + k); }));
+    solved.forEach(p => { if (p.joinAt === Infinity) p.joinAt = N + 1 + steps.length; });
+    play = { list, end: N + 1 + steps.length, pos: 0, auto: true, wait: .4, shown: -1 }; $('bar').max = play.end;
+  }
+  const stay = pos => pos < N ? 2.6 / N : pos === N ? .5 : pos === N + 1 ? 2.2 : Math.max(.06, .95 * .77 ** (pos - N - 2));   // seconds on each step: the surest joins get the longest look
+  const art = i => { const p = play.list[i]; return (g, w, h) => loose ? g.drawImage(p.from.cut, -w / 2, -h / 2, w, h) : g.drawImage(print, p.x * 2, p.y * 2, p.w * 2, p.h * 2, -w / 2, -h / 2, w, h); };
+  function runReplay(dt) {
+    if (play.auto) { play.wait -= dt; while (play.wait <= 0 && play.auto) if (play.pos >= play.end) play.auto = false; else play.wait += stay(++play.pos); }
+    const { pos, list } = play, s = result.steps[pos - N - 2], lit = new Set(s ? [s.a, s.b, s.piece].filter(Boolean).map(q => list[q.i]) : []); let moving = 0;
+    const toward = (v, on) => { const n = clamp(v + (on ? dt : -dt) / .5); if (n !== v) moving++; return n; };
+    for (const p of pieces) {
+      p.sk = toward(p.sk, pos >= p.scanAt); p.bk = toward(p.bk, pos >= p.joinAt);
+      const e = ease(p.bk), u = ease(p.sk), up = Math.sin(Math.PI * e), P = p.home && p.joinAt < Infinity ? p.slot.clone().lerp(p.home, e) : p.slot.clone(), on = lit.has(p) || p.sk > 0 && p.sk < 1; P.y += up * .13 + (on ? .012 : 0);
+      const q = flatAt(p.slotTurn + (p.flat - p.slotTurn) * u + (p.turnBy || 0) * e, up * .12); setBit(p.id, P, q, up * .8);
+      const U = loose ? loose.unit : K, b = on ? .016 : 0; P.y -= .003; frames.setMatrixAt(p.id, mat.compose(P, q, on ? V(p.w * U + b, p.h * U + b, 1) : one.setScalar(0)));
+    }
+    frames.count = N; frames.visible = true; frames.instanceMatrix.needsUpdate = true;
+    if (pos !== play.shown) {
+      play.shown = pos; $('bar').value = pos; $('bar').setAttribute('aria-valuetext', pos <= N ? `Finding piece ${pos}` : pos === N + 1 ? 'Comparing edges' : `Join ${pos - N - 1} of ${result.steps.length}`);
+      showMath(result, pos, { piece: art, spot: i => list[i].spot || { x: 0, y: 0, w: list[i].w, h: list[i].h, turn: 0 }, tilt: i => list[i].tilt });
+      if (phase === 'replay') status(pos <= N ? `Found ${pos} of ${N} pieces` : pos === N + 1 ? 'Comparing every edge with every other' : `${pos - N - 1} of ${result.steps.length} joins, surest first`);
+    }
+    const word = play.auto ? 'Pause' : pos >= play.end ? 'Replay' : 'Play'; if ($('play').textContent !== word) $('play').textContent = word;
+    if (phase === 'replay' && !play.auto && !moving) finishReplay();
+    if (phase === 'done' && pos >= play.end && !moving && to !== 'done') move('done', 1.4);
+  }
+  function finishReplay() {
+    const n = solved.length; status(result.complete ? `Solved in ${result.ms < 1000 ? Math.max(1, Math.round(result.ms)) + ' milliseconds' : (result.ms / 1000).toFixed(1) + ' seconds'}. Drag the bar to go through it.`
+      : n < N ? `Placed ${n} of ${N} pieces. The rest did not fit.` : 'Every piece is placed, but they do not make a full rectangle.');
+    button('Shred again', true); go('done', play.pos >= play.end ? 'done' : null, 1.6);
+  }
+  function seek(pos) { if (!play) return; play.auto = false; play.pos = clamp(Math.round(pos), 0, play.end); if (phase === 'replay') finishReplay(); if (play.pos < play.end && to !== 'desk') move('desk', .8); }
+  $('bar').oninput = e => seek(+e.target.value); $('prev').onclick = () => play && seek(play.pos - 1); $('next').onclick = () => play && seek(play.pos + 1);
+  $('play').onclick = () => { if (!play) return; if (play.auto) { play.auto = false; if (phase === 'replay') finishReplay(); return; } if (play.pos >= play.end) play.pos = 0; play.auto = true; play.wait = .3; if (to !== 'desk') move('desk', .8); };
+  document.querySelectorAll('#stages button').forEach((b, i) => b.onclick = () => seek([1, N + 1, N + 2][i]));
+  addEventListener('resize', () => { if (play) play.shown = -1; });
+
+  // ---------- the bucket
+  function scoop() {
+    if (phase !== 'pile') return; const U = loose ? loose.unit : K;
+    for (const p of pieces) { const a = Math.random() * 6.3, d = Math.sqrt(Math.random()) * .17; p.inside = V(Math.cos(a) * d, -.12 + Math.random() * .34, Math.sin(a) * d); p.insideQ = new THREE.Quaternion().random(); p.small = Math.min(1, .3 / (Math.hypot(p.w || CW, p.h || CH) * U)); p.jig = Math.random() * 6; }
+    bucketGoal = 1; stir = stirred = speed = 0; grab = null; hand.copy(HOLD); pull.copy(HOLD); button('Throw', false); status('Into the bucket'); go('scoop', 'bucket', 1.1);
+  }
+  const held3 = (p, out) => { // where a piece is inside the bucket, rattling about when it is shaken
+    p.jig += stir * .5; out.copy(p.inside); out.x += Math.sin(p.jig * 1.7) * Math.min(.06, stir * .12); out.z += Math.cos(p.jig * 1.3 + 1) * Math.min(.06, stir * .12); out.y += Math.abs(Math.sin(p.jig)) * Math.min(.3, stir * .5); return bucket.localToWorld(out);
+  };
+  const heldQ = p => p.insideQ.clone().multiply(tumbler.setFromAxisAngle(p.spin, p.jig));
+  function throwOut(push = 0) {
+    if (phase !== 'bucket') return; const drift = clamp(push * .22, -.6, .6); grab = null; canvas.style.cursor = '';
+    for (const p of pieces) { p.from0 = drift / .62; p.given = undefined; p.wait = Math.random() * .55; } if (loose) loose.mixed = true;
+    settle([...pieces].sort((a, b) => a.wait - b.wait), 1.2); button('Throw', false); status(''); go('throw');
+  }
+  $('bucket').onclick = scoop;
+
   function timeline() {                                                              // when each piece sets off
     let at = 0; solved.forEach((p, k) => { p.at = at; at += Math.max(.024, .12 - k * .004); }); solved.end = at + .62;
   }
@@ -281,12 +357,13 @@ async function start() {
     g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
     o.forEach(a => { const f = slots[a.i].from; g.drawImage(f.cut, Math.round((a.x - X) * k), Math.round((a.y - Y) * k)); }); loose.joined = c;
   }
-  const button = (label, on) => { $('go').textContent = label; $('go').disabled = !on; $('photo').disabled = !on || label === 'Rebuild'; $('save').disabled = !on || label !== 'Rebuild' || !!loose || !canSave; };
-  const go = (name, view, d) => { phase = name; t = 0; document.body.classList.toggle('show', !['idle', 'done'].includes(name)); $('back').hidden = ['idle', 'return'].includes(name); if (view) move(view, d); };
+  const button = (label, on) => { $('go').textContent = label; $('go').disabled = !on; $('photo').disabled = !on || ['Rebuild', 'Throw'].includes(label); $('bucket').disabled = !on || label !== 'Rebuild'; $('save').disabled = !on || label !== 'Rebuild' || !!loose || !canSave; };
+  const go = (name, view, d) => { phase = name; t = 0; document.body.classList.toggle('show', !['idle', 'done'].includes(name)); document.body.classList.toggle('math', !!play && ['replay', 'done'].includes(name)); if (!play) frames.visible = false; $('back').hidden = ['idle', 'return'].includes(name); if (view) move(view, d); };
   let grow = 1;                                                                      // eases a rebuilt upload to the size of a normal page
   const freshSheet = () => { makeSheet(); sheet.geometry = sheetGeo; sheet.material.map = page.value; fitPieces(); };
   function shred() {
     if (phase === 'done') {                                                          // pick the page up again first
+      play = null;
       if (loose) { const w = SHEET_W; if (loose.joined) { readPage(loose.joined, false, loose.straight); grow = w / SHEET_W; } else readPage(first, false); loose = null; freshSheet(); }
       bits.visible = false; sheet.visible = true; button('Shred', false); status(''); go('return', 'start', 2); return;
     }
@@ -296,12 +373,12 @@ async function start() {
   function rebuild() { if (phase !== 'pile') return; layOut(); solverRun(); button('Rebuild', false); status('Laying the pieces flat'); go('lift', 'desk', 2.3); }
   function back() {                                                                 // from anywhere, to the page above the shredder
     if (phase === 'idle' || phase === 'return') return;
-    run++; worker?.terminate(); worker = null; loose?.worker?.terminate(); loose = null; SHEET_W = PAGE_W * K; SHEET_H = PAGE_H * K; grow = 1; freshSheet();
+    run++; worker?.terminate(); worker = null; loose?.worker?.terminate(); loose = play = null; bucketIn = bucketGoal = 0; grab = null; SHEET_W = PAGE_W * K; SHEET_H = PAGE_H * K; grow = 1; freshSheet();
     sheet.scale.setScalar(1); sheet.visible = true; bits.visible = false; lamp.color.set(0x555555); machine.position.x = 0; held = false; wanted = 0; drop = calm ? 0 : -1.5;
     button('Shred', true); status('Press Shred, or upload a photo or a sheet of pieces.'); go('idle', 'start', 1.4); $('go').focus({ preventScroll: true });
   }
   $('back').onclick = back;
-  $('go').onclick = () => phase === 'pile' ? rebuild() : shred();
+  $('go').onclick = () => phase === 'pile' ? rebuild() : phase === 'bucket' ? throwOut() : shred();
 
   // ---------- the visitor's own photo, from the picker or dropped on the page
   async function usePhoto(file) {
@@ -310,7 +387,7 @@ async function start() {
     try { img = await load(url); } catch { status('That file could not be opened. Try a JPEG or PNG.'); return; } finally { URL.revokeObjectURL(url); }
     if (!['idle', 'done', 'pile'].includes(phase)) return;
     const sheetData = pixelsOf(img); if (await useStraight(sheetData) || useSheet(sheetData)) return;
-    loose?.worker?.terminate(); loose = null; const text = isDocument(img); readPage(img, true, !text); freshSheet();
+    loose?.worker?.terminate(); loose = play = null; const text = isDocument(img); readPage(img, true, !text); freshSheet();
     bits.visible = false; sheet.visible = true; held = false; wanted = 0; drop = calm ? 0 : -1.5;   // the new print comes down from above
     button('Shred', true); status(text ? 'This looks like a document, so it will be torn. It stays in this browser.' : 'Photo ready. It stays in this browser.'); go('idle', 'start', 1.4);
   }
@@ -329,11 +406,11 @@ async function start() {
     for (let x = 0; x < W; x++) { look(x); look((H - 1) * W + x); } for (let y = 0; y < H; y++) { look(y * W); look(y * W + W - 1); }
     if (lit > (W + H) * .06) return false;                                           // a sheet is black all the way round
     let w; const before = phase, got = await new Promise(ok => {
-      setTimeout(ok, 20000); try { w = new Worker('straight.js?v=5'); w.onmessage = e => ok(e.data); w.onerror = e => { e.preventDefault(); console.error(e.message); ok(); }; w.postMessage({ data, W, H }); } catch (e) { console.error(e); ok(); }
+      setTimeout(ok, 20000); try { w = new Worker('straight.js?v=6'); w.onmessage = e => ok(e.data); w.onerror = e => { e.preventDefault(); console.error(e.message); ok(); }; w.postMessage({ data, W, H }); } catch (e) { console.error(e); ok(); }
     });
     if (!got?.straight) { w?.terminate(); return false; }
     if (phase !== before) { w.terminate(); return true; }                            // the visitor has moved on
-    showLoose({ straight: true, worker: w, scale: 1, twice: false, pieces: got.pieces.map(({ w, h, rgba }) => ({ w, h, slotTurn: w > h ? 90 : 0, from: { W: w, H: h, paint: new ImageData(rgba, w, h) } })) }, W);
+    showLoose({ straight: true, worker: w, scale: 1, twice: false, pieces: got.pieces.map(({ w, h, angle, rgba }) => ({ w, h, given: angle, slotTurn: w > h ? 90 : 0, from: { W: w, H: h, paint: new ImageData(rgba, w, h) } })) }, W);
     return true;
   }
   function useSheet({ data, W, H }) { const got = readSheet(data, W, H); if (got) showLoose(got, W); return !!got; }
@@ -353,7 +430,7 @@ async function start() {
     });
     if (loose) uniforms.uPage.value?.dispose(); loose?.worker?.terminate(); uniforms.uMask.value?.dispose();
     const area = got.pieces.reduce((n, p) => n + p.w * p.h, 0), unit = got.twice ? K : .98 / Math.sqrt(area);
-    loose = { unit, scale: got.scale, exact: got.twice, straight: got.straight, worker: got.worker, w: Math.max(...got.pieces.map(p => p.slotTurn ? p.h : p.w)), h: Math.max(...got.pieces.map(p => p.slotTurn ? p.w : p.h)) }; N = got.pieces.length;
+    play = null; loose = { unit, tidy: got.straight && got.pieces.some(p => Math.max(p.w, p.h) > 3 * Math.min(p.w, p.h)), diag: Math.max(...got.pieces.map(p => Math.hypot(p.w, p.h))), scale: got.scale, exact: got.twice, straight: got.straight, worker: got.worker, w: Math.max(...got.pieces.map(p => p.slotTurn ? p.h : p.w)), h: Math.max(...got.pieces.map(p => p.slotTurn ? p.w : p.h)) }; N = got.pieces.length;
     SHEET_W = got.twice ? .9 : 1.15; SHEET_H = got.twice ? 1.2 : 1.15;                 // room to build in, until the solver knows the real size
     const at = new THREE.CanvasTexture(art); Object.assign(at, { colorSpace: THREE.SRGBColorSpace, anisotropy: renderer.capabilities.getMaxAnisotropy(), flipY: false });
     const mt = new THREE.DataTexture(mask, aw, ah, THREE.RedFormat); mt.minFilter = mt.magFilter = THREE.LinearFilter; mt.needsUpdate = true;
@@ -389,9 +466,10 @@ async function start() {
   const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(); let grabY = 0, grabDrop = 0; const hitAt = V(0, 0, 0), front = new THREE.Plane(V(0, 0, 1), 0);
   const point = e => { mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); ray.setFromCamera(mouse, camera); return ray.ray.intersectPlane(front, hitAt); };
   const overPage = e => phase === 'idle' && point(e) && Math.abs(hitAt.x) < SHEET_W / 2 && hitAt.y > REST_Y - drop && hitAt.y < REST_Y - drop + SHEET_H;
-  canvas.onpointerdown = e => { if (overPage(e)) { held = true; grabY = hitAt.y; grabDrop = drop; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; } };
-  canvas.onpointermove = e => { if (held && point(e)) wanted = clamp(grabDrop + grabY - hitAt.y, -.12, GAP + .02); else if (!held) canvas.style.cursor = overPage(e) ? 'grab' : ''; };
-  canvas.onpointerup = canvas.onpointercancel = () => { held = false; wanted = 0; canvas.style.cursor = ''; };
+  const reach = new THREE.Plane(V(0, 0, 1), -HOLD.z), reached = e => { mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); ray.setFromCamera(mouse, camera); return ray.ray.intersectPlane(reach, hitAt); };
+  canvas.onpointerdown = e => { if (phase === 'bucket' && reached(e)) { grab = { x: hand.x - hitAt.x, y: hand.y - hitAt.y }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; } else if (overPage(e)) { held = true; grabY = hitAt.y; grabDrop = drop; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; } };
+  canvas.onpointermove = e => { if (phase === 'bucket') { if (grab && reached(e)) pull.set(clamp(hitAt.x + grab.x, -.85, .85), clamp(hitAt.y + grab.y, .3, 1.05), HOLD.z); else canvas.style.cursor = 'grab'; } else if (held && point(e)) wanted = clamp(grabDrop + grabY - hitAt.y, -.12, GAP + .02); else if (!held) canvas.style.cursor = overPage(e) ? 'grab' : ''; };
+  canvas.onpointerup = canvas.onpointercancel = () => { if (grab) { grab = null; pull.copy(HOLD); if (stirred > .8) throwOut(speed); } held = false; wanted = 0; canvas.style.cursor = ''; };
 
   function setSheet(bottom, bow, clock) {                                            // hanging page, with a slight bow away from the slot
     const p = sheetGeo.attributes.position; sheet.position.set(0, bottom + SHEET_H / 2, 0); sheet.quaternion.copy(standing); sheet.material.clippingPlanes = [blade];
@@ -421,6 +499,30 @@ async function start() {
       let down = 0; for (const p of pieces) if (t > p.wait) { if (tumble(p, (t - p.wait) / (p.fall * 1.25), 1.75)) down++; }
       if (down === N && camT === 1) { status(`${N} pieces found in that picture`); button('Rebuild', true); go('pile'); }
     }
+    bucketIn = clamp(bucketIn + Math.sign(bucketGoal - bucketIn) * dt / .7); bucket.visible = bucketIn > 0;
+    if (bucket.visible) {
+      const x = hand.x; hand.lerp(pull, Math.min(1, dt * 14)); const v = (hand.x - x) / Math.max(dt, .001), far = Math.hypot(pull.x - hand.x, pull.y - hand.y);
+      speed = lerp(speed, v, .3); stir = Math.min(1.2, lerp(stir, far * 5, Math.min(1, dt * 8))); if (phase === 'bucket' && grab) stirred += stir * dt * 4;
+      const tip = phase === 'throw' ? ease(t / .4) * (1 - ease((t - 1) / .5)) : 0;
+      bucket.position.copy(hand); bucket.position.x += 2.6 * (1 - ease(bucketIn)); bucket.position.y += tip * .25; bucket.rotation.set(tip * 1.9, 0, clamp(-speed * .16, -.6, .6)); bucket.updateMatrixWorld();
+    }
+    if (phase === 'scoop') {
+      for (const p of pieces) { const k = clamp((t - .55 - p.sort * .7) / .65), e = ease(k), P = p.land.clone().lerp(held3(p, upAxis), e); P.y += Math.sin(Math.PI * e) * .4; setBit(p.id, P, p.rest.clone().slerp(heldQ(p), e), p.bend, p.twist, lerp(1, p.small, e)); }
+      if (t > 2) { button('Throw', true); status('Drag the bucket to shake it. Let go to throw.'); go('bucket'); }
+    }
+    if (phase === 'bucket') for (const p of pieces) setBit(p.id, held3(p, upAxis), heldQ(p), p.bend, p.twist, p.small);
+    if (phase === 'throw') {
+      let down = 0;
+      for (const p of pieces) {
+        const k = clamp((t - .22 - p.wait) / .85); if (k === 1) down++;
+        if (!k) { p.mouth = held3(p, upAxis).clone(); p.mouthQ = heldQ(p); }
+        const P = p.mouth.clone().lerp(p.land, k); P.y += Math.sin(Math.PI * k) * (.35 + p.sort * .35) * (1 - k * .5);
+        setBit(p.id, P, p.mouthQ.clone().slerp(p.rest, ease(k)).multiply(tumbler.setFromAxisAngle(p.spin, p.turn * 2 * Math.sin(Math.PI * k) * (1 - k))), p.bend, p.twist, lerp(p.small, 1, ease(k * 1.6)));
+      }
+      if (t > 1.5) bucketGoal = 0;
+      if (down === N && t > 1.8) { button('Rebuild', true); status(cutStraight() ? `${N} pieces, each at its own angle` : `${N} pieces thrown`); go('pile', 'pile', 1.1); }
+    }
+    if (phase === 'replay' || phase === 'done' && play) runReplay(calm ? dt * 6 : dt);
     if (phase === 'lift') {
       let all = true;
       for (const p of pieces) {
@@ -431,7 +533,7 @@ async function start() {
       if (all && t > 2.3) { status(cutStraight() ? 'Matching colors along the edges' : 'Comparing torn edges'); go('think'); }
     }
     if (phase === 'think' && result && t > .7) {
-      if (result.order) { placeResult(); go('build', loose ? 'desk' : null, .8); }
+      if (result.order) { placeResult(); if (play) { status('Replaying the solve'); button('Rebuild', false); go('replay', 'desk', .9); } else go('build', loose ? 'desk' : null, .8); }
       else if (loose) { status('These pieces would not fit together. They should be straight-cut rectangles, or upright strips with torn edges.'); button('Start over', true); go('done'); }
       else { status('The solver could not finish this one. Try shredding it again.'); button('Shred again', true); go('done'); }
     }
@@ -439,20 +541,19 @@ async function start() {
       let n = 0;
       for (const p of solved) {
         const k = clamp((t - p.at) / .62), e = ease(k); if (k >= 1) n++;
-        const P = p.slot.clone().lerp(p.home, e); P.y += Math.sin(Math.PI * e) * .13; setBit(p.id, P, flatAt((p.slotTurn || 0) + (p.turnBy || 0) * e, Math.sin(Math.PI * e) * .12), Math.sin(Math.PI * e) * .8);
+        const P = p.slot.clone().lerp(p.home, e); P.y += Math.sin(Math.PI * e) * .13; setBit(p.id, P, flatAt(0, Math.sin(Math.PI * e) * .12), Math.sin(Math.PI * e) * .8);
       }
       status(`${n} of ${N} pieces placed`);
       if (t > solved.end - 1.1 && to === 'desk') move('done', 1.9);
-      if (n === solved.length && camT === 1) {
-        status(!cutStraight() ? `Rebuilt in ${(result.ms / 1000).toFixed(1)} seconds of solving, after ${result.tried} starting guesses.` : result.complete ? `Solved in ${result.ms < 1000 ? Math.max(1, Math.round(result.ms)) + ' milliseconds' : (result.ms / 1000).toFixed(1) + ' seconds'}, by matching colors.`
-          : n < N ? `Placed ${n} of ${N} pieces. The rest did not fit.` : 'Every piece is placed, but they do not make a full rectangle.'); button('Shred again', true); go('done'); }
+      if (n === N && camT === 1) {
+        status(`Rebuilt in ${(result.ms / 1000).toFixed(1)} seconds of solving, after ${result.tried} starting guesses.`); button('Shred again', true); go('done'); }
     }
     if (phase === 'return') {
       const e = ease(t / 2), p = sheetGeo.attributes.position; if (t >= 2) { drop = 0; grow = 1; sheet.scale.setScalar(1); go('idle'); button('Shred', true); status('Press Shred, or upload a photo or a sheet of pieces.'); }
       else { for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(Math.PI * e) * (flat[i * 3 + 1] / SHEET_H) ** 2 * .18); p.needsUpdate = true; sheetGeo.computeVertexNormals();
         sheet.material.clippingPlanes = []; sheet.position.set(0, lerp(.004, REST_Y + SHEET_H / 2, e) + Math.sin(Math.PI * e) * .08, lerp(DESK_Z, 0, e)); sheet.quaternion.copy(lying).slerp(standing, ease(e * 1.1)); sheet.scale.setScalar(lerp(grow, 1, e)); }
     }
-    bits.count = N; below.constant = loose ? 9 : CUT; bits.instanceMatrix.needsUpdate = true; curl.needsUpdate = true;
+    bits.count = N; below.constant = ['lower', 'feed'].includes(phase) ? CUT : 9; bits.instanceMatrix.needsUpdate = true; curl.needsUpdate = true;
   }
 
   status('Press Shred, or upload a photo or a sheet of pieces.'); button('Shred', true);
