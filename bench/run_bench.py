@@ -1,81 +1,65 @@
-import csv, json, os, re, subprocess, sys, time
+"""Runs the solver on 240 puzzles and writes bench/RESULTS.md and bench/results.csv.      python3 bench/run_bench.py
+
+original: the first 48 puzzles in bench/puzzles (3 pictures). The solver was developed on these. Gap closing was added after looking at the misses in set a.
+set a, b: 96 puzzles each, from all 6 pictures in data/. They are generated the same way every time, from fixed seeds.
+"""
+import csv, json, os, platform, subprocess, sys
 from collections import defaultdict
 
-sys.path.insert(0, os.path.dirname(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); GEN = os.path.join(HERE, 'generated')
+sys.path.insert(0, HERE)
 from evaluate import evaluate
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PZ = os.path.join(ROOT, 'bench', 'puzzles')
-SOL = os.path.join(ROOT, 'bench', 'solutions')
-IMAGES = {'irises': 'data/day1/test1.png', 'venice': 'data/day2/test1.png', 'sunflowers': 'data/day3/test2.png'}
-NS = [16, 36, 64, 100]
-CUTS = ['grid', 'strips']
-MOTIONS = ['translate', 'rotate']
-NCPU = os.cpu_count()
+PICTURES = {'irises': 'day1/test1', 'venice': 'day2/test1', 'sunflowers': 'day3/test2', 'portrait': 'day1/test2', 'bench': 'day2/test2', 'bedroom': 'day3/test1'}
+SIZES, CUTS, MOTIONS = (16, 36, 64, 100), ('grid', 'strips'), ('translate', 'rotate')
+NAMES = {('grid', 'translate'): 'Equal, straight', ('strips', 'translate'): 'Uneven, straight', ('grid', 'rotate'): 'Equal, tilted', ('strips', 'rotate'): 'Uneven, tilted'}
 
 
-def run(cmd):
-    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-
-
-def solve_time(stdout):
-    m = re.search(r'solve ([\d.]+)s', stdout)
-    return float(m.group(1)) if m else None
+def puzzles():
+    for p in ('irises', 'venice', 'sunflowers'):
+        for n in SIZES:
+            for c in CUTS:
+                for m in MOTIONS: yield 'original', p, c, m, n, os.path.join(HERE, 'puzzles', f'{p}_{c}_{m}_{n}')
+    for name, seed in (('set a', 5000), ('set b', 9000)):
+        folder = os.path.join(GEN, name.replace(' ', '_')); os.makedirs(folder, exist_ok=True)
+        for p, image in PICTURES.items():
+            for n in SIZES:
+                for c in CUTS:
+                    for m in MOTIONS:
+                        seed += 1; out = os.path.join(folder, f'{p}_{c}_{m}_{n}')
+                        if not os.path.exists(out + '_gt.json'):
+                            subprocess.run([sys.executable, os.path.join(ROOT, 'tools/gen_puzzle.py'), '--image', os.path.join(ROOT, 'data', image + '.png'), '--out', out,
+                                            '--n', str(n), '--cut', c, '--motion', m, '--seed', str(seed)], check=True)
+                        yield name, p, c, m, n, out
 
 
 def main():
-    os.makedirs(PZ, exist_ok=True); os.makedirs(SOL, exist_ok=True)
-    rows = []
-    for img_name, img in IMAGES.items():
-        for n in NS:
-            for cut in CUTS:
-                for motion in MOTIONS:
-                    name = f'{img_name}_{cut}_{motion}_{n}'
-                    pz, sol = os.path.join(PZ, name), os.path.join(SOL, name)
-                    if not os.path.exists(pz + '.rgb'):
-                        r = run([sys.executable, 'tools/gen_puzzle.py', '--image', img, '--out', pz, '--n', str(n),
-                                 '--cut', cut, '--motion', motion, '--seed', str(n)])
-                        if r.returncode:
-                            print('GEN FAIL', name, r.stderr[-200:]); continue
-                    r = run(['./solve', pz + '.rgb', sol, '--' + motion, '--noanim', '--threads', str(NCPU)])
-                    ev = evaluate(pz + '_gt.json', sol + '.json')
-                    t = solve_time(r.stdout)
-                    rows.append(dict(name=name, image=img_name, n=n, cut=cut, motion=motion, sec=t, **ev))
-                    print(f"{name:32s} direct {ev['direct']:.2f} neighbor {ev['neighbor']:.2f} {t}s", flush=True)
-
-    with open(os.path.join(ROOT, 'bench', 'results.csv'), 'w', newline='') as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
-
-    speed = []
-    for n in NS:
-        pz = os.path.join(PZ, f'irises_grid_rotate_{n}')
-        tb = solve_time(run(['./solve_baseline', pz + '.rgb', '/tmp/bench_base', 'rotate']).stdout) if os.path.exists('solve_baseline') or True else None
-        per_t = {}
-        for T in [1, 2, 4, 8, NCPU]:
-            per_t[T] = min(solve_time(run(['./solve', pz + '.rgb', '/tmp/bench_opt', '--rotate', '--noanim', '--threads', str(T)]).stdout) for _ in range(2))
-        speed.append((n, tb, per_t))
-        print('speed', n, tb, per_t, flush=True)
-
-    out = ['# Benchmark results', '', f'{len(rows)} generated puzzles, 3 images x {NS} pieces x {CUTS} x {MOTIONS}; '
-           f'solver run with {NCPU} threads.', '',
-           '## Accuracy (mean over 3 images)', '', '| pieces | cut | motion | direct | neighbor | perfect | solve s |',
-           '|---|---|---|---|---|---|---|']
-    g = defaultdict(list)
-    for r in rows: g[(r['n'], r['cut'], r['motion'])].append(r)
-    for (n, c, m), rs in sorted(g.items()):
-        out.append(f"| {n} | {c} | {m} | {sum(r['direct'] for r in rs) / len(rs):.1%} | "
-                   f"{sum(r['neighbor'] for r in rs) / len(rs):.1%} | {sum(r['perfect'] for r in rs)}/{len(rs)} | "
-                   f"{max(r['sec'] or 0 for r in rs):.2f} max |")
-    tot = len(rows)
-    out += ['', f"**Overall:** perfect {sum(r['perfect'] for r in rows)}/{tot}, "
-                f"mean direct {sum(r['direct'] for r in rows) / tot:.1%}, mean neighbor {sum(r['neighbor'] for r in rows) / tot:.1%}", '',
-            '## Speed (irises, grid, rotate)', '', '| pieces | baseline 1T | optimized 1T | ' + ' | '.join(f'{T}T' for T in [2, 4, 8, NCPU]) + ' | total speedup |',
-            '|---|---|---|' + '---|' * 4 + '---|']
-    for n, tb, pt in speed:
-        out.append(f"| {n} | {tb:.3f}s | {pt[1]:.3f}s | " + ' | '.join(f'{pt[T]:.3f}s' for T in [2, 4, 8, NCPU]) +
-                   f" | {tb / pt[NCPU]:.1f}x |")
-    open(os.path.join(ROOT, 'bench', 'RESULTS.md'), 'w').write('\n'.join(out) + '\n')
-    print('\n'.join(out))
+    rows = []; os.makedirs(GEN, exist_ok=True); answer = os.path.join(GEN, 'answer')
+    for which, p, c, m, n, path in puzzles():
+        best = None
+        for _ in range(3):                                  # the fastest of three runs, so other programs do not get in the way
+            subprocess.run([os.path.join(ROOT, 'solve'), path + '.rgb', answer, '--' + m, '--json-only'], check=True, capture_output=True)
+            a = json.load(open(answer + '.json')); best = a['solve_sec'] if best is None else min(best, a['solve_sec'])
+        e = evaluate(path + '_gt.json', answer + '.json')
+        rows.append(dict(set=which, picture=p, cut=c, motion=m, pieces=n, perfect=int(e['perfect']), neighbours=round(e['neighbor'], 4), ms=round(best * 1000, 2)))
+        print(f"\r{len(rows):3d} of 240   {which:8s} {p:10s} {NAMES[c, m]:16s} {n:3d} pieces   {best * 1000:6.1f} ms   {'solved' if e['perfect'] else 'missed'}   ", end='', flush=True)
+    print()
+    with open(os.path.join(HERE, 'results.csv'), 'w', newline='') as f:
+        w = csv.DictWriter(f, rows[0].keys()); w.writeheader(); w.writerows(rows)
+    sets = ('original', 'set a', 'set b')
+    def count(rs): return f"{sum(r['perfect'] for r in rs)} of {len(rs)}"
+    out = ['# Benchmark', '', f"**{count(rows)} puzzles solved perfectly.** {100 * sum(r['neighbours'] for r in rows) / len(rows):.1f}% of neighbouring pieces are correct. "
+           f"Average time: {sum(r['ms'] for r in rows) / len(rows):.1f} ms ({platform.system()} {platform.machine()}, {os.cpu_count()} cores).", '',
+           'Perfect means that every piece is within 3 pixels of its true place. The solver was developed on the original 48. Gap closing was added after looking at the misses in set a. Set b was cut afterwards.', '',
+           '| Type | ' + ' | '.join(s.capitalize() for s in sets) + ' | Total | Average time |', '|---|' + '---|' * 5]
+    for k, name in NAMES.items():
+        rs = [r for r in rows if (r['cut'], r['motion']) == k]
+        out.append(f"| {name} | " + ' | '.join(count([r for r in rs if r['set'] == s]) for s in sets) + f" | {count(rs)} | {sum(r['ms'] for r in rs) / len(rs):.1f} ms |")
+    out += ['', '| Pieces | Solved | Average time | Slowest |', '|---|---|---|---|']
+    for n in SIZES: rs = [r for r in rows if r['pieces'] == n]; out.append(f"| {n} | {count(rs)} | {sum(r['ms'] for r in rs) / len(rs):.1f} ms | {max(r['ms'] for r in rs):.0f} ms |")
+    out += ['', '## Missed', '', '| Set | Picture | Type | Pieces | Correct neighbours |', '|---|---|---|---|---|']
+    out += [f"| {r['set']} | {r['picture']} | {NAMES[r['cut'], r['motion']]} | {r['pieces']} | {100 * r['neighbours']:.0f}% |" for r in rows if not r['perfect']]
+    open(os.path.join(HERE, 'RESULTS.md'), 'w').write('\n'.join(out) + '\n'); print('\n'.join(out))
 
 
 if __name__ == '__main__':
