@@ -62,7 +62,7 @@ function joinPieces(r, k, piece, spot) {
       q.fillStyle = c(0); q.fillRect(i * one, 0, one + .6, 17); q.fillStyle = c(3); q.fillRect(i * one, 19, one + .6, 17); q.fillStyle = INK; const h = Math.max(1, cost(i) / top * 30); q.fillRect(i * one, 74 - h, Math.max(1, one - 1), h);
     }
   } else canvas('seam', 0);
-  const total = s.devA + s.devB; let t = '';
+  let t = '';
   if (s.a) t += say(`<b>${FACE[s.a.face][0].toUpperCase() + FACE[s.a.face].slice(1)} of ${s.a.number}, ${FACE[s.b.face]} of ${s.b.number}.</b> ${s.kind ? 'These lead the join between two groups.' : 'Both edges side by side. The bars show how unusual the jump is at each pixel.'}`);
   if (s.kind === 0) {
     const most = Math.max(...s.rivals.map(x => x.score), 1e-6);
@@ -74,6 +74,6 @@ function joinPieces(r, k, piece, spot) {
   } else if (s.kind === 1) t += say('No single match was sure enough here, so the two groups are judged by everything that touches between them.')
     + eq(mo('(') + mn(f2(s.devA)) + mo('+') + mn(f2(s.devB)) + mo(')') + mo('\u00d7') + mo('(') + mn(1) + mo('+') + `<mfrac>${mn(40)}${mn(s.n)}</mfrac>` + mo(')') + mo('=') + mn(f2(s.value)))
     + rows([['Verdict', 'Lowest of all, so join them'], ['Pixels touching', s.n], ['Group size', `${s.sizeA} + ${s.sizeB} = ${s.sizeA + s.sizeB}`]]);
-  else t += say(`Piece ${s.piece.number} was left over. It goes in the gap where it fits best.`) + eq(mo('(') + mn(f2(s.devA)) + mo('+') + mn(f2(s.devB)) + mo(')') + mo('\u00d7') + mn((s.value / (total || 1)).toFixed(2)) + mo('=') + mn(f2(s.value))) + rows([['Pixels touching', s.n], ['Pieces already placed', s.sizeA]]);
+  else t += say(`Piece ${s.piece.number} was left over. It goes in the empty spot where it fits best against everything around it.`) + eq(mi('score') + mo('=') + mn(f2(s.devA)) + mo('+') + mn(f2(s.devB)) + mo('=') + mn(f2(s.value))) + rows([['Pixels touching', s.n], ['Pieces already placed', s.sizeA]]);
   $('sums').innerHTML = t;
 }

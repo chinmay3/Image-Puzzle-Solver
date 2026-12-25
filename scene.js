@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { showMath } from './math.js?v=6';
+import { showMath } from './math.js?v=7';
 /* global makeCuts, cutPieces, sheetOf, tiltedSheet, readSheet, solve, setPageSize, COLS, ROWS, CW, CH, PAGE_W, PAGE_H, PAGE_IMAGE */
 
 const $ = id => document.getElementById(id), status = t => { if ($('status').textContent !== t) $('status').textContent = t; };
@@ -142,7 +142,8 @@ async function start() {
   const bucket = new THREE.Group(), HOLD = V(0, .46, .95), DEEP = .5; bucket.visible = false; scene.add(bucket);
   {
     const wall = [[0, -.25], [.235, -.25], [.25, -.235], [.325, .25], [.313, .25], [.24, -.225], [0, -.225]].map(p => new THREE.Vector2(...p));
-    const body = new THREE.Mesh(new THREE.LatheGeometry(wall, 72), new THREE.MeshStandardMaterial({ color: 0x161616, roughness: .4, metalness: .25, side: THREE.DoubleSide })); body.castShadow = body.receiveShadow = true;
+    const body = new THREE.Mesh(new THREE.LatheGeometry(wall, 72), new THREE.MeshStandardMaterial({ color: 0x8a8a8a, roughness: .12, metalness: .1, side: THREE.DoubleSide, transparent: true, opacity: .2, depthWrite: false }));   // clear, so the pieces show
+    const foot = new THREE.Mesh(new THREE.TorusGeometry(.236, .008, 12, 90), steel); foot.rotation.x = Math.PI / 2; foot.position.y = -DEEP / 2; foot.castShadow = true; bucket.add(foot);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(.322, .011, 12, 90), steel); rim.rotation.x = Math.PI / 2; rim.position.y = DEEP / 2; rim.castShadow = true;
     const grip = new THREE.Mesh(new THREE.TorusGeometry(.328, .007, 10, 60, Math.PI), steel); grip.position.y = DEEP / 2 - .03; grip.rotation.x = -1.25; grip.castShadow = true; bucket.add(body, rim, grip);
   }
@@ -166,8 +167,8 @@ async function start() {
     start: () => ({ c: V(0, (REST_Y + SHEET_H + .05) / 2, 0), up: 7, w: 1.6, h: REST_Y + SHEET_H + .19, ...(crowded(1.3, REST_Y + SHEET_H + .19) ? { t: 118, b: foot() } : { t: 30, b: 30 }) }),
     shred: () => ({ c: V(0, .78, .15), up: 10, w: 1.7, h: 1.95, t: 20, b: narrow() ? foot() : 50 }),
     pile: () => ({ c: V(0, .06, .6), up: 40, w: 1.8, h: 1.35, t: 20, b: foot() }),
-    bucket: () => ({ c: V(0, .42, .8), up: 26, w: 2, h: 1.35, t: 20, b: foot() }),
-    desk: () => ({ c: V(0, 0, DESK_Z), up: 89.4, w: grid().w, h: grid().h, t: 24, b: foot() + under(), r: beside() }),
+    bucket: () => ({ c: V(0, .42, .8), up: 24, w: 1.9, h: 1.3, t: 90, b: foot() }),
+    desk: () => ({ c: V(0, 0, DESK_Z), up: 89.4, w: grid().w, h: grid().h, t: phase === 'done' ? 24 : innerWidth <= 600 ? 170 : 112, b: foot() + under(), r: beside() }),
     done: () => ({ c: V(0, 0, DESK_Z), up: 89.4, w: SHEET_W + .1, h: SHEET_H + .04, ...(play ? { t: 40, b: foot() + under(), r: beside() } : crowded(SHEET_W, SHEET_H + .04) ? { t: 122, b: foot() + 14 } : { t: 54, b: 54 }) }),
   };
   let cam = views.start(), from = cam, to = 'start', camT = 1, camD = 1;
@@ -190,7 +191,7 @@ async function start() {
   function newShred() {
     const cuts = makeCuts(Math.random() * 2 ** 31 | 0, straight), rnd = Math.random;
     [[uniforms.uV.value, cuts.v, PAGE_H], [uniforms.uT.value, cuts.t, PAGE_W]].forEach(([tex, a, w]) => { a.forEach((l, r) => l.forEach((v, i) => tex.image.data[r * w + i] = THREE.DataUtils.toHalfFloat(v))); tex.needsUpdate = true; });
-    loose = play = null; pieces = cutPieces(cuts, grey);
+    loose = play = null; thrown = 0; pieces = cutPieces(cuts, grey);
     pieces.forEach((p, i) => { p.id = i; p.hang = rnd() * .16; p.ox = (p.c + .5) * CW - p.x; p.oy = (p.r + .5) * CH - p.y; p.from0 = ((p.c + .5) * CW - PAGE_W / 2) * K; p.half = CH * K / 2; });
     settle([...pieces].sort((a, b) => b.r - a.r || a.hang - b.hang));
   }
@@ -255,7 +256,7 @@ async function start() {
     }
     if (cutStraight()) {                                                             // lay the pieces out in shuffled order, so nothing gives their places away
       try {
-        const w = worker = new Worker('straight.js?v=6'), d = print.getContext('2d').getImageData(0, 0, print.width, print.height).data;
+        const w = worker = new Worker('straight.js?v=7'), d = print.getContext('2d').getImageData(0, 0, print.width, print.height).data;
         w.onmessage = e => done(e.data); w.onerror = e => { e.preventDefault(); failed(e.message); }; w.postMessage({ shred: { pieces: slots.map(({ x, y, w, h, tilt }) => ({ x, y, w, h, tilt })), print: d, printW: print.width } });
       } catch (e) { failed(e); }
       return;
@@ -267,7 +268,7 @@ async function start() {
       solve(data, pause, p => show(Math.floor(p * 20) * 5), slide).then(r => done({ ...r, ms: worked + performance.now() - mark }), failed);
     };
     try {
-      worker = new Worker('solver.js?v=6'); let heard = false;
+      worker = new Worker('solver.js?v=7'); let heard = false;
       worker.onmessage = e => { heard = true; if ('progress' in e.data) show(e.data.progress); else done(e.data); };
       worker.onerror = e => { e.preventDefault(); if (id !== run || result) return; worker = null; heard ? failed(e.message) : here(); };
       worker.postMessage({ pieces: data, slide });
@@ -323,7 +324,7 @@ async function start() {
   function finishReplay() {
     const n = solved.length; status(result.complete ? `Solved in ${result.ms < 1000 ? Math.max(1, Math.round(result.ms)) + ' milliseconds' : (result.ms / 1000).toFixed(1) + ' seconds'}. Drag the bar to go through it.`
       : n < N ? `Placed ${n} of ${N} pieces. The rest did not fit.` : 'Every piece is placed, but they do not make a full rectangle.');
-    button('Shred again', true); go('done', play.pos >= play.end ? 'done' : null, 1.6);
+    button('Shred again', true); go('done', play.pos >= play.end ? 'done' : 'desk', 1.6);
   }
   function seek(pos) { if (!play) return; play.auto = false; play.pos = clamp(Math.round(pos), 0, play.end); if (phase === 'replay') finishReplay(); if (play.pos < play.end && to !== 'desk') move('desk', .8); }
   $('bar').oninput = e => seek(+e.target.value); $('prev').onclick = () => play && seek(play.pos - 1); $('next').onclick = () => play && seek(play.pos + 1);
@@ -333,18 +334,34 @@ async function start() {
 
   // ---------- the bucket
   function scoop() {
-    if (phase !== 'pile') return; const U = loose ? loose.unit : K;
-    for (const p of pieces) { const a = Math.random() * 6.3, d = Math.sqrt(Math.random()) * .17; p.inside = V(Math.cos(a) * d, -.12 + Math.random() * .34, Math.sin(a) * d); p.insideQ = new THREE.Quaternion().random(); p.small = Math.min(1, .3 / (Math.hypot(p.w || CW, p.h || CH) * U)); p.jig = Math.random() * 6; }
-    bucketGoal = 1; stir = stirred = speed = 0; grab = null; hand.copy(HOLD); pull.copy(HOLD); button('Throw', false); status('Into the bucket'); go('scoop', 'bucket', 1.1);
+    if (phase !== 'pile') return; const U = loose ? loose.unit : K; ball = clamp(Math.cbrt(.0095 / N), .03, .085);
+    for (const p of pieces) { const a = Math.random() * 6.3, d = Math.sqrt(Math.random()) * .17; p.inside = V(Math.cos(a) * d, DEEP / 2 + .06, Math.sin(a) * d); p.loose = false; p.insideQ = new THREE.Quaternion().random(); p.small = Math.min(1, 2.7 * ball / (Math.hypot(p.w || CW, p.h || CH) * U)); p.jig = Math.random() * 6; }
+    bucketGoal = 1; stir = stirred = speed = 0; grab = null; hand.copy(HOLD); pull.copy(HOLD); button('Throw', false); status(''); go('scoop', 'bucket', 1.1);
   }
-  const held3 = (p, out) => { // where a piece is inside the bucket, rattling about when it is shaken
-    p.jig += stir * .5; out.copy(p.inside); out.x += Math.sin(p.jig * 1.7) * Math.min(.06, stir * .12); out.z += Math.cos(p.jig * 1.3 + 1) * Math.min(.06, stir * .12); out.y += Math.abs(Math.sin(p.jig)) * Math.min(.3, stir * .5); return bucket.localToWorld(out);
-  };
+  // Inside the bucket every piece is a small ball: it falls, bumps into the others, and is pushed along by the walls when the bucket moves.
+  const spot3 = V(0, 0, 0);
+  function pour(p, x, y, z, down = 0) { p.at = V(x, y, z); p.was = V(x, y + down, z); p.loose = true; }
+  function slosh(dt) {
+    const all = pieces.filter(p => p.loose), R = ball, n = Math.min(5, Math.max(1, Math.ceil(dt * 120))), h = dt / n;
+    for (let s = 0; s < n; s++) {
+      for (const p of all) { const { at, was } = p, x = at.x, y = at.y, z = at.z; at.x += (x - was.x) * .985; at.y += clamp((y - was.y) * .985, -.05, .05) - 9.8 * h * h; at.z += (z - was.z) * .985; was.set(x, y, z); }
+      for (let a = 0; a < all.length; a++) for (let b = a + 1; b < all.length; b++) {
+        const p = all[a].at, q = all[b].at, x = q.x - p.x; if (x > 2 * R || x < -2 * R) continue; const y = q.y - p.y, z = q.z - p.z, d = x * x + y * y + z * z; if (d >= 4 * R * R || d < 1e-9) continue;
+        const l = Math.sqrt(d), k = (2 * R - l) / l * .45; p.x -= x * k; p.y -= y * k; p.z -= z * k; q.x += x * k; q.y += y * k; q.z += z * k;
+      }
+      for (const p of all) {                                                         // keep it between the bottom, the wall and the rim
+        const l = bucket.worldToLocal(spot3.copy(p.at)); l.y = clamp(l.y, -DEEP / 2 + R * .7, DEEP / 2 - R * .9);
+        const most = .235 + (l.y + DEEP / 2) * .156 - R * .9, d = Math.hypot(l.x, l.z); if (d > most) { l.x *= most / d; l.z *= most / d; } p.at.copy(bucket.localToWorld(l));
+      }
+    }
+    for (const p of all) p.jig += Math.min(.5, p.at.distanceTo(p.was) / h * dt * 7 * (stir > .03 ? 1 : .15));   // tumble as it moves, settle when it is still
+  }
   const heldQ = p => p.insideQ.clone().multiply(tumbler.setFromAxisAngle(p.spin, p.jig));
-  function throwOut(push = 0) {
-    if (phase !== 'bucket') return; const drift = clamp(push * .22, -.6, .6); grab = null; canvas.style.cursor = '';
-    for (const p of pieces) { p.from0 = drift / .62; p.given = undefined; p.wait = Math.random() * .55; } if (loose) loose.mixed = true;
-    settle([...pieces].sort((a, b) => a.wait - b.wait), 1.2); button('Throw', false); status(''); go('throw');
+  let ball = .045, thrown = 0;                                                       // size of the balls, and how often this pile has been thrown
+  function throwOut() {
+    if (phase !== 'bucket') return; const drift = clamp(speed * .12, -.5, .5); grab = null; pull.copy(HOLD); canvas.style.cursor = ''; thrown++;
+    [...pieces].sort((a, b) => b.at.y - a.at.y).forEach((p, i) => { p.wait = i / N * .6; p.from0 = drift / .62; p.given = undefined; }); if (loose) loose.mixed = true;   // the top ones leave first
+    settle([...pieces].sort((a, b) => a.wait - b.wait), 1.2); button('Throw', false); go('throw');
   }
   $('bucket').onclick = scoop;
 
@@ -357,7 +374,14 @@ async function start() {
     g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
     o.forEach(a => { const f = slots[a.i].from; g.drawImage(f.cut, Math.round((a.x - X) * k), Math.round((a.y - Y) * k)); }); loose.joined = c;
   }
-  const button = (label, on) => { $('go').textContent = label; $('go').disabled = !on; $('photo').disabled = !on || ['Rebuild', 'Throw'].includes(label); $('bucket').disabled = !on || label !== 'Rebuild'; $('save').disabled = !on || label !== 'Rebuild' || !!loose || !canSave; };
+  const button = (label, on) => { $('go').textContent = label; $('go').disabled = !on; $('photo').disabled = !on || ['Rebuild', 'Throw'].includes(label); $('bucket').disabled = !on || label !== 'Rebuild'; $('bucket').textContent = thrown ? 'Shake again' : 'Shake'; $('save').disabled = !on || label !== 'Rebuild' || !!loose || !canSave; };
+  const STEPS = { lower: 0, feed: 0, fall: 0, scoop: 1, bucket: 1, throw: 2, pile: 3, lift: 3, think: 3, build: 3, replay: 3 };
+  let told = '';
+  function guide() {                                                                 // which of the four steps this is, and what to do now
+    const ready = phase === 'bucket' && stirred > .8, now = ready ? 2 : STEPS[phase], say = { lower: 'Shredding', feed: 'Shredding', fall: 'Here come the pieces', scoop: 'Into the bucket', bucket: ready ? 'Now throw them, or keep shaking' : 'Drag the bucket to shake it',
+      throw: 'Thrown', pile: thrown ? 'Rebuild it, or shake and throw again' : 'Rebuild it, or shake the pieces first', lift: 'Laying the pieces out', think: 'Solving', build: 'Rebuilding', replay: 'Watch it solve, surest match first' }[phase] || '', key = now + say;
+    if (key === told) return; told = key; $('go').classList.toggle('ready', ready); $('say').textContent = say; [...$('steps').children].forEach((li, i) => { li.className = i < now ? 'past' : ''; i === now ? li.setAttribute('aria-current', 'step') : li.removeAttribute('aria-current'); });
+  }
   const go = (name, view, d) => { phase = name; t = 0; document.body.classList.toggle('show', !['idle', 'done'].includes(name)); document.body.classList.toggle('math', !!play && ['replay', 'done'].includes(name)); if (!play) frames.visible = false; $('back').hidden = ['idle', 'return'].includes(name); if (view) move(view, d); };
   let grow = 1;                                                                      // eases a rebuilt upload to the size of a normal page
   const freshSheet = () => { makeSheet(); sheet.geometry = sheetGeo; sheet.material.map = page.value; fitPieces(); };
@@ -406,7 +430,7 @@ async function start() {
     for (let x = 0; x < W; x++) { look(x); look((H - 1) * W + x); } for (let y = 0; y < H; y++) { look(y * W); look(y * W + W - 1); }
     if (lit > (W + H) * .06) return false;                                           // a sheet is black all the way round
     let w; const before = phase, got = await new Promise(ok => {
-      setTimeout(ok, 20000); try { w = new Worker('straight.js?v=6'); w.onmessage = e => ok(e.data); w.onerror = e => { e.preventDefault(); console.error(e.message); ok(); }; w.postMessage({ data, W, H }); } catch (e) { console.error(e); ok(); }
+      setTimeout(ok, 20000); try { w = new Worker('straight.js?v=7'); w.onmessage = e => ok(e.data); w.onerror = e => { e.preventDefault(); console.error(e.message); ok(); }; w.postMessage({ data, W, H }); } catch (e) { console.error(e); ok(); }
     });
     if (!got?.straight) { w?.terminate(); return false; }
     if (phase !== before) { w.terminate(); return true; }                            // the visitor has moved on
@@ -430,7 +454,7 @@ async function start() {
     });
     if (loose) uniforms.uPage.value?.dispose(); loose?.worker?.terminate(); uniforms.uMask.value?.dispose();
     const area = got.pieces.reduce((n, p) => n + p.w * p.h, 0), unit = got.twice ? K : .98 / Math.sqrt(area);
-    play = null; loose = { unit, tidy: got.straight && got.pieces.some(p => Math.max(p.w, p.h) > 3 * Math.min(p.w, p.h)), diag: Math.max(...got.pieces.map(p => Math.hypot(p.w, p.h))), scale: got.scale, exact: got.twice, straight: got.straight, worker: got.worker, w: Math.max(...got.pieces.map(p => p.slotTurn ? p.h : p.w)), h: Math.max(...got.pieces.map(p => p.slotTurn ? p.w : p.h)) }; N = got.pieces.length;
+    play = null; thrown = 0; loose = { unit, tidy: got.straight && got.pieces.some(p => Math.max(p.w, p.h) > 3 * Math.min(p.w, p.h)), diag: Math.max(...got.pieces.map(p => Math.hypot(p.w, p.h))), scale: got.scale, exact: got.twice, straight: got.straight, worker: got.worker, w: Math.max(...got.pieces.map(p => p.slotTurn ? p.h : p.w)), h: Math.max(...got.pieces.map(p => p.slotTurn ? p.w : p.h)) }; N = got.pieces.length;
     SHEET_W = got.twice ? .9 : 1.15; SHEET_H = got.twice ? 1.2 : 1.15;                 // room to build in, until the solver knows the real size
     const at = new THREE.CanvasTexture(art); Object.assign(at, { colorSpace: THREE.SRGBColorSpace, anisotropy: renderer.capabilities.getMaxAnisotropy(), flipY: false });
     const mt = new THREE.DataTexture(mask, aw, ah, THREE.RedFormat); mt.minFilter = mt.magFilter = THREE.LinearFilter; mt.needsUpdate = true;
@@ -469,7 +493,7 @@ async function start() {
   const reach = new THREE.Plane(V(0, 0, 1), -HOLD.z), reached = e => { mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); ray.setFromCamera(mouse, camera); return ray.ray.intersectPlane(reach, hitAt); };
   canvas.onpointerdown = e => { if (phase === 'bucket' && reached(e)) { grab = { x: hand.x - hitAt.x, y: hand.y - hitAt.y }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; } else if (overPage(e)) { held = true; grabY = hitAt.y; grabDrop = drop; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; } };
   canvas.onpointermove = e => { if (phase === 'bucket') { if (grab && reached(e)) pull.set(clamp(hitAt.x + grab.x, -.85, .85), clamp(hitAt.y + grab.y, .3, 1.05), HOLD.z); else canvas.style.cursor = 'grab'; } else if (held && point(e)) wanted = clamp(grabDrop + grabY - hitAt.y, -.12, GAP + .02); else if (!held) canvas.style.cursor = overPage(e) ? 'grab' : ''; };
-  canvas.onpointerup = canvas.onpointercancel = () => { if (grab) { grab = null; pull.copy(HOLD); if (stirred > .8) throwOut(speed); } held = false; wanted = 0; canvas.style.cursor = ''; };
+  canvas.onpointerup = canvas.onpointercancel = () => { grab = null; held = false; wanted = 0; canvas.style.cursor = ''; };
 
   function setSheet(bottom, bow, clock) {                                            // hanging page, with a slight bow away from the slot
     const p = sheetGeo.attributes.position; sheet.position.set(0, bottom + SHEET_H / 2, 0); sheet.quaternion.copy(standing); sheet.material.clippingPlanes = [blade];
@@ -493,12 +517,13 @@ async function start() {
       setSheet(TOP - fed, 1, clock); const landed = feed(fed), run = fed < SHEET_H + TOP - EXIT;
       lamp.color.set(run ? 0xffffff : 0x555555); machine.position.x = run && !calm ? Math.sin(clock * 190) * .0005 : 0;
       if (fed > SHEET_H * .72 && to === 'shred') move('pile', 2.6);
-      if (landed === N && camT === 1) { status(`${N} pieces on the floor`); button('Rebuild', true); go('pile'); }
+      if (landed === N && camT === 1) { status(`${N} pieces on the floor`); go('pile'); scoop(); }
     }
     if (phase === 'fall') {
       let down = 0; for (const p of pieces) if (t > p.wait) { if (tumble(p, (t - p.wait) / (p.fall * 1.25), 1.75)) down++; }
       if (down === N && camT === 1) { status(`${N} pieces found in that picture`); button('Rebuild', true); go('pile'); }
     }
+    guide();
     bucketIn = clamp(bucketIn + Math.sign(bucketGoal - bucketIn) * dt / .7); bucket.visible = bucketIn > 0;
     if (bucket.visible) {
       const x = hand.x; hand.lerp(pull, Math.min(1, dt * 14)); const v = (hand.x - x) / Math.max(dt, .001), far = Math.hypot(pull.x - hand.x, pull.y - hand.y);
@@ -507,20 +532,27 @@ async function start() {
       bucket.position.copy(hand); bucket.position.x += 2.6 * (1 - ease(bucketIn)); bucket.position.y += tip * .25; bucket.rotation.set(tip * 1.9, 0, clamp(-speed * .16, -.6, .6)); bucket.updateMatrixWorld();
     }
     if (phase === 'scoop') {
-      for (const p of pieces) { const k = clamp((t - .55 - p.sort * .7) / .65), e = ease(k), P = p.land.clone().lerp(held3(p, upAxis), e); P.y += Math.sin(Math.PI * e) * .4; setBit(p.id, P, p.rest.clone().slerp(heldQ(p), e), p.bend, p.twist, lerp(1, p.small, e)); }
-      if (t > 2) { button('Throw', true); status('Drag the bucket to shake it. Let go to throw.'); go('bucket'); }
-    }
-    if (phase === 'bucket') for (const p of pieces) setBit(p.id, held3(p, upAxis), heldQ(p), p.bend, p.twist, p.small);
-    if (phase === 'throw') {
-      let down = 0;
+      slosh(dt);
       for (const p of pieces) {
-        const k = clamp((t - .22 - p.wait) / .85); if (k === 1) down++;
-        if (!k) { p.mouth = held3(p, upAxis).clone(); p.mouthQ = heldQ(p); }
+        const k = clamp((t - .55 - p.sort * .7) / .65), e = ease(k), over = bucket.localToWorld(upAxis.copy(p.inside)); if (k === 1 && !p.loose) pour(p, over.x, over.y, over.z, .012);
+        const P = p.loose ? p.at : p.land.clone().lerp(over, e); if (!p.loose) P.y += Math.sin(Math.PI * e) * .4; setBit(p.id, P, p.rest.clone().slerp(heldQ(p), e), p.bend, p.twist, lerp(1, p.small, e));
+      }
+      if (t > 2.4) { button('Throw', true); status(''); go('bucket'); }
+    }
+    if (phase === 'bucket') {
+      if (!grab) pull.set(HOLD.x + (stirred < .8 && !calm ? Math.sin(t * 11) * .09 * Math.max(0, Math.sin(t * 2.2)) : 0), HOLD.y, HOLD.z);   // a small wiggle, to show what to do
+      slosh(dt); for (const p of pieces) setBit(p.id, p.at, heldQ(p), p.bend, p.twist, p.small);
+    }
+    if (phase === 'throw') {
+      let down = 0; slosh(dt);
+      for (const p of pieces) {
+        const k = clamp((t - .3 - p.wait) / .85); if (k === 1) down++;
+        if (!k) { p.mouth = p.at.clone(); p.mouthQ = heldQ(p); } else p.loose = false;
         const P = p.mouth.clone().lerp(p.land, k); P.y += Math.sin(Math.PI * k) * (.35 + p.sort * .35) * (1 - k * .5);
         setBit(p.id, P, p.mouthQ.clone().slerp(p.rest, ease(k)).multiply(tumbler.setFromAxisAngle(p.spin, p.turn * 2 * Math.sin(Math.PI * k) * (1 - k))), p.bend, p.twist, lerp(p.small, 1, ease(k * 1.6)));
       }
-      if (t > 1.5) bucketGoal = 0;
-      if (down === N && t > 1.8) { button('Rebuild', true); status(cutStraight() ? `${N} pieces, each at its own angle` : `${N} pieces thrown`); go('pile', 'pile', 1.1); }
+      if (t > 1.6) bucketGoal = 0;
+      if (down === N && t > 1.8) { button('Rebuild', true); status(`${N} pieces, thrown ${thrown === 1 ? 'once' : thrown === 2 ? 'twice' : thrown + ' times'}`); go('pile', 'pile', 1.1); }
     }
     if (phase === 'replay' || phase === 'done' && play) runReplay(calm ? dt * 6 : dt);
     if (phase === 'lift') {

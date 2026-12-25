@@ -24,6 +24,9 @@ p{margin:0;max-width:18em;text-wrap:balance}
 button{pointer-events:auto;flex:none;min-width:148px;height:52px;padding:0 28px;border:0;border-radius:3px;background:var(--ink);color:#fff;font:500 17px/1 Geist,"Helvetica Neue",Arial,sans-serif;cursor:pointer;transition:background .15s,opacity .25s}
 footer div{display:flex;gap:12px}.plain{background:#fff;color:var(--ink)}button:hover{background:#333}.plain:hover{background:#ececec}button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 button:disabled{opacity:0;pointer-events:none}#photo:disabled,#save:disabled,#bucket:disabled{display:none}#back{position:fixed;z-index:1;top:clamp(18px,3.2vw,40px);right:clamp(18px,3.2vw,40px);min-width:0;height:44px;padding:0 20px}#back[hidden]{display:none}
+#guide{position:fixed;top:0;left:0;padding:clamp(18px,3.2vw,40px);pointer-events:none;opacity:0;transition:opacity .4s}.show #guide{opacity:1}
+#steps{display:flex;gap:20px;margin:0 0 10px;padding:0;counter-reset:s;font-size:16px}#steps li{display:block;height:auto;counter-increment:s;color:#4c4c4c;padding-bottom:4px;border-bottom:2px solid transparent}#steps li::before{content:counter(s) " "}#steps li[aria-current]{color:var(--ink);font-weight:500;border-color:var(--ink)}
+#say{font-size:clamp(24px,2.7vw,36px);line-height:1.1;letter-spacing:-.025em;font-weight:500;max-width:11em}#go.ready{animation:nudge 1.1s ease-in-out infinite}@keyframes nudge{50%{transform:scale(1.05)}}
 #math{position:fixed;z-index:2;top:0;right:0;bottom:0;width:380px;background:#fff;display:none;flex-direction:column}.math #math{display:flex}
 .math footer{right:380px}.math #back{right:calc(380px + clamp(18px,3.2vw,40px))}
 #math button{min-width:0;height:36px;padding:0 14px;font-size:15px;background:#ececec;color:var(--ink)}#math button:hover{background:#dcdcdc}
@@ -31,21 +34,22 @@ button:disabled{opacity:0;pointer-events:none}#photo:disabled,#save:disabled,#bu
 #work{flex:1;overflow-y:auto;padding:20px 24px 12px}#work h2{font-size:22px;line-height:1.2;letter-spacing:-.02em;font-weight:500;margin:0 0 12px;font-variant-numeric:tabular-nums}#work canvas{position:static;height:auto;background:none;margin:0 0 12px;touch-action:auto}#work canvas[hidden]{display:none}
 #sums{font-size:14px;line-height:1.45;font-variant-numeric:tabular-nums}#sums p{max-width:none;margin:0 0 10px;text-wrap:pretty}#sums b{font-weight:500}.eq{font-size:16px;margin:0 0 12px;overflow-x:auto;overflow-y:hidden}.eq math{font-size:1.05em}
 dl{margin:0}dl div{display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-top:1px solid #e2e2e2}dt{color:#555}dd{margin:0;text-align:right}
-ol{list-style:none;margin:0 0 12px;padding:0}li{display:grid;grid-template-columns:78px 1fr 60px;align-items:center;gap:8px;height:24px;color:#555}li i{display:block;height:8px;background:#b5b5b5}li b{text-align:right}li.it{color:var(--ink);font-weight:500}li.it i{background:var(--ink)}
+#sums ol{list-style:none;margin:0 0 12px;padding:0}#sums li{display:grid;grid-template-columns:78px 1fr 60px;align-items:center;gap:8px;height:24px;color:#555}#sums li i{display:block;height:8px;background:#b5b5b5}#sums li b{text-align:right}#sums li.it{color:var(--ink);font-weight:500}#sums li.it i{background:var(--ink)}
 #drive{padding:14px 24px 20px;border-top:1px solid #e2e2e2}#bar{width:100%;height:28px;margin:0 0 8px;accent-color:var(--ink);cursor:pointer}#drive div{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:4px}
 @media(max-width:899px){#math{top:auto;left:0;width:auto;height:42vh}#stages{padding-top:12px}#work{padding-top:12px}#drive{padding:8px 24px 12px}#bar{margin:0}.math footer{right:0;bottom:42vh}.math #back{right:clamp(18px,3.2vw,40px)}}
-@media(max-width:600px){footer{flex-direction:column;align-items:stretch}#status{max-width:none;text-align:center;min-height:3em;display:grid;align-items:end;justify-content:center}footer div button{flex:1;min-width:0;padding:0 8px;font-size:15px;line-height:1.15}p{max-width:17em}#status{max-width:none}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(max-width:600px){footer{flex-direction:column;align-items:stretch}#status{max-width:none;text-align:center;min-height:3em;display:grid;align-items:end;justify-content:center}#guide{padding-top:76px}#steps{gap:14px;font-size:15px}footer div button{flex:1;min-width:0;padding:0 8px;font-size:15px;line-height:1.15}p{max-width:17em}#status{max-width:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body>
 <canvas id="view" aria-label="A printed page above a paper shredder"></canvas>
 <header><h1>Image Puzzle Solver</h1><p>Shred the page, then watch the solver put it back together.</p></header>
+<div id="guide"><ol id="steps"><li>Shred</li><li>Shake</li><li>Throw</li><li>Rebuild</li></ol><p id="say" role="status"></p></div>
 <button id="back" class="plain" hidden>Back</button>
-<footer><p id="status" role="status">Loading the scene</p><div><button id="bucket" class="plain" disabled>Bucket</button><button id="photo" class="plain" disabled>Upload</button><button id="save" class="plain" disabled>Download pieces</button><button id="go" disabled>Shred</button></div><input id="file" type="file" accept="image/*" hidden></footer>
+<footer><p id="status" role="status">Loading the scene</p><div><button id="bucket" class="plain" disabled>Shake</button><button id="photo" class="plain" disabled>Upload</button><button id="save" class="plain" disabled>Download pieces</button><button id="go" disabled>Shred</button></div><input id="file" type="file" accept="image/*" hidden></footer>
 <aside id="math" aria-label="The math behind each step"><div id="stages"><button>Find</button><button>Compare</button><button>Join</button></div>
 <div id="work"><h2 id="title"></h2><canvas id="pic" aria-hidden="true"></canvas><canvas id="seam" aria-hidden="true" hidden></canvas><div id="sums"></div></div>
-<div id="drive"><input id="bar" type="range" min="0" max="1" value="0" step="1" aria-label="Step of the solve"><div><button id="prev">Back a step</button><button id="play">Pause</button><button id="next">Next step</button></div></div></aside>
+<div id="drive"><input id="bar" type="range" min="0" max="1" value="0" step="1" aria-label="Step of the solve"><div><button id="prev">Previous</button><button id="play">Pause</button><button id="next">Next</button></div></div></aside>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-<script src="page-image.js?v=6"></script>
-<script src="solver.js?v=6"></script>
-<script type="module" src="scene.js?v=6"></script>
+<script src="page-image.js?v=7"></script>
+<script src="solver.js?v=7"></script>
+<script type="module" src="scene.js?v=7"></script>
 </body></html>

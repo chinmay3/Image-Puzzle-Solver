@@ -1,7 +1,7 @@
 // Web Worker for straight-cut pieces. The work is done by the C++ solver, compiled to WebAssembly (puzzle.wasm).
 // Source: web.cpp and solver.h in the main branch. Pieces may be tilted and of different sizes; they are matched by colour.
-importScripts('puzzle.js?v=6', 'solver.js?v=6');
-const ready = PuzzleSolver({ locateFile: f => f + '?v=6' });
+importScripts('puzzle.js?v=7', 'solver.js?v=7');
+const ready = PuzzleSolver({ locateFile: f => f + '?v=7' });
 const ROUGH = 1.5, FEWEST = 4, INFO = 96;       // edges stray about 0.5 pixels from straight when cut, and 3 or more when torn
 let kept = [];                                  // pieces of an uploaded sheet: size, tilt and pixels
 
