@@ -23,10 +23,10 @@ EMSCRIPTEN_KEEPALIVE int readPieces(const uint8_t* rgba, int w, int h) {
     return solver->pieces.size();
 }
 
-// Five numbers per piece: width, height, tilt in degrees, roughness, and size of the pixel data.
+// Per piece: width, height, tilt in degrees, roughness, size of the pixel data, pixels covered, and the box size at each of 90 tilts.
 EMSCRIPTEN_KEEPALIVE const double* pieceInfo() {
     out.clear();
-    for (auto& p : solver->pieces) { auto& i = p.turned[0]; out.insert(out.end(), {(double)i.w, (double)i.h, p.angle, p.rough, i.w * i.h * 4.0}); }
+    for (auto& p : solver->pieces) { auto& i = p.turned[0]; out.insert(out.end(), {(double)i.w, (double)i.h, p.angle, p.rough, i.w * i.h * 4.0, (double)p.pixels}); out.insert(out.end(), p.boxAt.begin(), p.boxAt.end()); }
     return out.data();
 }
 
@@ -53,6 +53,44 @@ EMSCRIPTEN_KEEPALIVE int solvePuzzle() {
 EMSCRIPTEN_KEEPALIVE const double* answer() {
     out = {(double)result.width, (double)result.height, (double)result.complete, result.totalMs};
     for (auto& m : result.placed) out.insert(out.end(), {(double)m.piece, (double)m.turn, (double)m.x, (double)m.y, (double)m.w, (double)m.h});
+    return out.data();
+}
+
+// How much was compared: pairs of sides, pixels, then the milliseconds spent on cutting out, scoring, sorting and joining.
+EMSCRIPTEN_KEEPALIVE const double* work() {
+    double pairs, pixels;
+    solver->workDone(pairs, pixels);
+    out = {pairs, pixels, result.cutMs, result.scoreMs, result.sortMs, result.joinMs};
+    return out.data();
+}
+
+// The best score between every two pieces, as one N x N table.
+EMSCRIPTEN_KEEPALIVE const double* pairTable() { auto m = solver->pairTable(); out.assign(m.begin(), m.end()); return out.data(); }
+
+// Every join in the order it was made. First how many, then for each one 28 numbers (the last is the length of its seam) and the seam itself, seven numbers per pixel.
+EMSCRIPTEN_KEEPALIVE const double* steps() {
+    auto top = solver->closest();
+    out = {(double)result.steps.size()};
+    for (auto& s : result.steps) {
+        auto pixels = solver->seam(s);
+        double jump[3] = {0, 0, 0}, devA = s.devA, devB = s.devB;
+        for (auto& p : pixels) for (int c = 0; c < 3; c++) jump[c] += (p.b[c] - p.a[c]) / pixels.size();
+        int n = s.n, list = -1;
+        double rival = 0;
+        if (s.kind == puzzle::Step::Sure) {                         // these are the solver's own numbers for this one join
+            n = pixels.size();
+            solver->deviation(s, devA, devB);
+            auto other = [&](int side, int partner) { for (auto& r : top[side]) if (r.side != partner) return r.score; return 1e9f; };
+            float ra = other(s.a, s.b), rb = other(s.b, s.a);
+            list = ra <= rb ? s.a : s.b; rival = std::min(ra, rb);
+        }
+        out.insert(out.end(), {(double)s.kind, (double)s.a, (double)s.b, (double)s.piece, (double)s.sizeA, (double)s.sizeB, (double)n, devA, devB, s.value, s.ratio, rival, (double)list});
+        for (int k = 0; k < 4; k++) { puzzle::Solver::Rival r; if (list >= 0) r = top[list][k]; out.push_back(r.side); out.push_back(r.score); }
+        for (int c = 0; c < 3; c++) out.push_back(s.a < 0 ? 0 : solver->usualStep(s.a)[c]);
+        for (int c = 0; c < 3; c++) out.push_back(jump[c]);
+        out.push_back(pixels.size());
+        for (auto& p : pixels) { for (float v : p.a) out.push_back(v); for (float v : p.b) out.push_back(v); out.push_back(p.cost); }
+    }
     return out.data();
 }
 

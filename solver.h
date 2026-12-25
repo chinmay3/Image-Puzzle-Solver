@@ -49,13 +49,26 @@ struct Image {
 struct Piece {
     Image turned[4];          // straightened, in each of its four quarter turns
     double cx, cy, angle;     // where it was in the input, and how far it was tilted
+    int pixels = 0;           // how many pixels it covers
+    std::array<float, 90> boxAt{};   // size of the box around it at each tilt from 0 to 89 degrees: the tilt is where this is smallest
     double rough = 0;         // how far its edges stray from straight, in pixels: about 0.5 when cut straight, 2 or more when torn or curved
 };
 
 struct Placed { int piece, turn, x, y, w, h; };
 
+// One decision, kept so that the solving can be shown afterwards. Sides are numbered 4 * piece + (0 top, 1 right, 2 bottom, 3 left).
+struct Step {
+    enum Kind { Sure, Leftover, Hole } kind;
+    int a = -1, b = -1, end = 0, shift = 0;                         // which sides were joined, and which corners were lined up
+    int piece = -1;                                                 // Hole: the piece that went in
+    int sizeA = 1, sizeB = 1, n = 0;                                // pieces in each group, and pixels compared
+    double devA = 0, devB = 0;                                      // how unusual the colour jump is for either side. Their sum is the score
+    float ratio = 0, value = 0;                                     // Sure: score / closest rival. Others: the score after weighing how much touches
+};
+
 struct Result {
     std::vector<Placed> placed;
+    std::vector<Step> steps;
     int width = 0, height = 0;                                      // size of the finished picture
     bool complete = false;                                          // every piece used, no holes
     double cutMs = 0, scoreMs = 0, sortMs = 0, joinMs = 0, totalMs = 0;
@@ -86,12 +99,69 @@ public:
         std::vector<Placed> layout = tryPageShapes();
         double t3 = ms();
         finish(layout, best);
+        best.steps = bestLog;
         best.scoreMs = t1 - best.cutMs; best.sortMs = t2 - t1; best.joinMs = t3 - t2; best.totalMs = ms();
         return best;
     }
 
     // Only finds and straightens the pieces, without solving anything.
     void read(const Image& input) { cutOut(input); }
+
+    // ---- for showing the work
+
+    struct Rival { int side = -1; float score = 1e9; };
+
+    // The closest partners of every side, best first.
+    std::vector<std::array<Rival, 4>> closest() const {
+        std::vector<std::array<Rival, 4>> top(4 * N);
+        auto note = [&](int a, int b, float s) {
+            auto& t = top[a];
+            Rival* slot = &t[3];                                            // replace this partner's older score, or else the worst one
+            for (auto& r : t) if (r.side == b) slot = &r;
+            if (s >= slot->score) return;
+            *slot = {b, s};
+            std::sort(t.begin(), t.end(), [](const Rival& x, const Rival& y) { return x.score < y.score; });
+        };
+        for (auto& row : table) for (auto& l : row) note(l.a, l.b, l.score), note(l.b, l.a, l.score);
+        return top;
+    }
+
+    // Best score between any two pieces, as an N x N table.
+    std::vector<float> pairTable() const {
+        std::vector<float> m((size_t)N * N, 1e9);
+        for (auto& row : table) for (auto& l : row) { float& v = m[(size_t)(l.a / 4) * N + l.b / 4]; v = std::min(v, l.score); m[(size_t)(l.b / 4) * N + l.a / 4] = v; }
+        return m;
+    }
+
+    void workDone(double& pairs, double& pixels) const {
+        pairs = pixels = 0;
+        for (auto& row : table) for (auto& l : row) pairs++, pixels += std::min(sides[l.a].n, sides[l.b].n);
+    }
+
+    struct Seam { float a[3], b[3], cost; };                                // one pixel of a join: both edge colours, and how unusual the jump is
+
+    std::vector<Seam> seam(const Step& s) const {
+        std::vector<Seam> out;
+        if (s.a < 0) return out;
+        const Side &A = sides[s.a], &B = sides[s.b];
+        int start = (s.end ? A.n - B.n : 0) + s.shift, from = std::max(0, start), to = std::min(A.n, start + B.n);
+        for (int t = from; t < to; t++) {
+            Seam p; float x[3], y[3];
+            for (int c = 0; c < 3; c++) { p.a[c] = A.forward[c * A.stride + t]; p.b[c] = B.backward[c * B.stride + t - start]; x[c] = p.b[c] - p.a[c] - A.mean[c]; y[c] = p.a[c] - p.b[c] - B.mean[c]; }
+            p.cost = 0;
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) p.cost += x[i] * A.inv[i][j] * x[j] + y[i] * B.inv[i][j] * y[j];
+            out.push_back(p);
+        }
+        return out;
+    }
+    void deviation(const Step& s, double& devA, double& devB) const {
+        const Side &A = sides[s.a], &B = sides[s.b];
+        int start = (s.end ? A.n - B.n : 0) + s.shift, from = std::max(0, start), to = std::min(A.n, start + B.n);
+        Sum t;
+        compare(A, from, B, start + B.n - 1 - from, to - from, t);
+        devA = std::sqrt(t.a / t.n); devB = std::sqrt(t.b / t.n);
+    }
+    const float* usualStep(int side) const { return sides[side].mean; }
 
     // The finished picture. Holes are white.
     Image draw(const Result& r) const {
@@ -108,6 +178,8 @@ public:
 
 private:
     typedef std::vector<Placed> Group;
+    mutable std::vector<Step> log;             // what the current build has done so far
+    std::vector<Step> bestLog;
     static constexpr int TOL = 4;              // straightened pieces can be a pixel or two off, so allow this much overlap
     static constexpr int SAME = 2;             // sides whose lengths differ by no more than this count as equal
 
@@ -179,13 +251,14 @@ private:
             }
             return (u1 - u0) * (v1 - v0);
         };
+        Piece p;
+        p.pixels = blob.size();
         double best = 1e18, tilt = 0;
-        for (double d = 0; d < 90; d += 0.5) { double a = box(d); if (a < best) best = a, tilt = d; }
+        for (double d = 0; d < 90; d += 0.5) { double a = box(d); if (d == (int)d) p.boxAt[(int)d] = a; if (a < best) best = a, tilt = d; }
         double around = tilt;
         for (double d = around - 0.5; d <= around + 0.5; d += 0.02) { double a = box(d); if (a < best) best = a, tilt = d; }
         tilt = std::fmod(tilt + 90, 90);
 
-        Piece p;
         box(tilt);
         p.rough = ((u1 - u0 + 1) * (v1 - v0 + 1) - blob.size()) / (2 * (u1 - u0 + v1 - v0 + 2));
         Image out;
@@ -491,7 +564,11 @@ private:
             Link l = G.smallerSecond(link);
             int A = G.of[l.a / 4], B = G.of[l.b / 4];
             Group T = attach(G.list[A], G.list[B], l);
-            if (fits(G.list[A], T) && !slidesAway(G.list[A], T, l)) G.join(A, B, T);
+            if (!fits(G.list[A], T) || slidesAway(G.list[A], T, l)) continue;
+            Step s; s.kind = Step::Sure; s.a = link.a; s.b = link.b; s.end = link.end; s.shift = link.shift; s.ratio = link.ratio; s.value = link.score;
+            s.sizeA = G.list[G.of[link.a / 4]].size(); s.sizeB = G.list[G.of[link.b / 4]].size();
+            log.push_back(s);
+            G.join(A, B, T);
         }
         return G;
     }
@@ -536,7 +613,12 @@ private:
                 }
                 if (best > 1e8) break;
                 int A = G.of[chosen.a / 4], B = G.of[chosen.b / 4];
-                G.join(A, B, attach(G.list[A], G.list[B], chosen));
+                Group T = attach(G.list[A], G.list[B], chosen);
+                Sum sum = contact(G.list[A], T);
+                Step s; s.kind = Step::Leftover; s.a = chosen.a; s.b = chosen.b; s.end = chosen.end; s.shift = chosen.shift; s.value = best;
+                s.sizeA = G.list[A].size(); s.sizeB = G.list[B].size(); s.n = sum.n; s.devA = std::sqrt(sum.a / sum.n); s.devB = std::sqrt(sum.b / sum.n);
+                log.push_back(s);
+                G.join(A, B, T);
                 version[A] = ++clock;
             }
             if (G.left > 1) for (auto& g : G.list) if (g.size() > 1) closeGaps(g);   // closing gaps can make room, so try once more
@@ -564,12 +646,17 @@ private:
             int best = 0;
             for (int q = 1; q < jobs; q++) if (found[q].first < found[best].first) best = q;
             if (found[best].first > 1e8) return;
+            Sum sum = contact(out, Group{found[best].second});
+            Step s; s.kind = Step::Hole; s.piece = found[best].second.piece; s.value = found[best].first; s.sizeA = out.size(); s.n = sum.n;
+            if (sum.n) s.devA = std::sqrt(sum.a / sum.n), s.devB = std::sqrt(sum.b / sum.n);
+            log.push_back(s);
             out.push_back(found[best].second);
             rest.erase(rest.begin() + best / turns);
         }
     }
 
     Group build() const {
+        log.clear();
         Groups G = joinSurest();
         mergeLeftovers(G);
         int big = 0;
@@ -577,6 +664,7 @@ private:
         Group out = G.list[big];
         std::vector<int> rest;
         for (int i = 0; i < N; i++) if (G.of[i] != big) rest.push_back(i);
+        log.erase(std::remove_if(log.begin(), log.end(), [&](const Step& s) { return G.of[s.a / 4] != big; }), log.end());   // smaller groups were taken apart again
         fillHoles(out, rest);
         closeGaps(out);
         return out;
@@ -602,10 +690,11 @@ private:
         int square = std::lround(std::sqrt((double)area));
         page = {square, square, true};
         Group best = build();
+        bestLog = log;
         Quality q = judge(best);
         auto consider = [&](const Group& g) {
             Quality r = judge(g);
-            if (r.complete != q.complete ? r.complete : r.complete ? r.seams < q.seams * 0.98 : r.filled > q.filled + 0.01) best = g, q = r;
+            if (r.complete != q.complete ? r.complete : r.complete ? r.seams < q.seams * 0.98 : r.filled > q.filled + 0.01) best = g, q = r, bestLog = log;
         };
         int longest = 0;
         for (auto& p : pieces) longest = std::max(longest, std::max(p.turned[0].w, p.turned[0].h));
