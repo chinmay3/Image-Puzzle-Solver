@@ -24,6 +24,8 @@ This writes `result_solved.png`, `result.json` (where every piece goes) and, wit
 | `--threads N` | Default: up to 4, which was fastest on an M3 Pro |
 | `--video` | Also save a video of the pieces flying into place |
 
+`make compare` builds the solver a second time with OpenMP and times both ways of threading. See [bench/THREADING.md](bench/THREADING.md).
+
 `make test` runs quick checks and `make bench` runs the full benchmark. Both need Python with numpy and opencv-python.
 
 ## How it works

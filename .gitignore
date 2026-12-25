@@ -1,4 +1,5 @@
 /solve
+/solve_openmp
 *.dSYM
 __pycache__/
 .DS_Store

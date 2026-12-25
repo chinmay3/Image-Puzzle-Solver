@@ -192,10 +192,15 @@ private:
     template <class F> void parallel(int n, F f) const {
         int count = std::min(opt.threads, n);
         if (count <= 1) { for (int i = 0; i < n; i++) f(i); return; }
+#ifdef PUZZLE_OPENMP                                                        // the same idea, with the threads managed by OpenMP
+        #pragma omp parallel for schedule(dynamic, 1) num_threads(count)
+        for (int i = 0; i < n; i++) f(i);
+#else
         std::atomic<int> next{0};
         std::vector<std::thread> pool;
         for (int t = 0; t < count; t++) pool.emplace_back([&] { for (int i; (i = next++) < n;) f(i); });
         for (auto& t : pool) t.join();
+#endif
     }
 
     // ---------------------------------------------------------------- 1. cut out the pieces
