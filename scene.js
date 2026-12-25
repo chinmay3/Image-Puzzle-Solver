@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { showMath } from './math.js?v=7';
-/* global makeCuts, cutPieces, sheetOf, tiltedSheet, readSheet, solve, setPageSize, COLS, ROWS, CW, CH, PAGE_W, PAGE_H, PAGE_IMAGE */
+import { showMath } from './math.js?v=8';
+/* global makeCuts, cutPieces, sheetOf, tiltedSheet, readSheet, solve, setPageSize, COLS, ROWS, CW, CH, PAGE_W, PAGE_H */
 
 const $ = id => document.getElementById(id), status = t => { if ($('status').textContent !== t) $('status').textContent = t; };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -31,7 +31,7 @@ async function start() {
   }
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), .03).texture; scene.environmentIntensity = .42;
 
-  // The page on show: the built-in report, or a photo the visitor picks. A photo is only ever drawn here, in the browser.
+  // The page on show: the built-in photo, or a photo the visitor picks. A photo is only ever drawn here, in the browser.
   let grey, print, straight = false; const page = { value: null };
   const load = async src => { const i = new Image(); i.src = src; await i.decode(); return i; };
   function readPage(img, isPhoto, colour) {                                            // colour pages are cut straight, black and white ones are torn
@@ -52,7 +52,7 @@ async function start() {
     page.value?.dispose(); page.value = new THREE.CanvasTexture(print);
     Object.assign(page.value, { colorSpace: THREE.SRGBColorSpace, anisotropy: renderer.capabilities.getMaxAnisotropy(), flipY: false });
   }
-  const first = await load(PAGE_IMAGE); readPage(first, false);
+  const first = await load('moon.jpg'); readPage(first, false, true);
 
   // ---------- light and floor
   const sun = new THREE.DirectionalLight(0xffffff, 2.4); sun.position.set(-1.9, 3.9, 4.7); sun.target.position.set(0, .3, .8); sun.castShadow = true;
@@ -256,7 +256,7 @@ async function start() {
     }
     if (cutStraight()) {                                                             // lay the pieces out in shuffled order, so nothing gives their places away
       try {
-        const w = worker = new Worker('straight.js?v=7'), d = print.getContext('2d').getImageData(0, 0, print.width, print.height).data;
+        const w = worker = new Worker('straight.js?v=8'), d = print.getContext('2d').getImageData(0, 0, print.width, print.height).data;
         w.onmessage = e => done(e.data); w.onerror = e => { e.preventDefault(); failed(e.message); }; w.postMessage({ shred: { pieces: slots.map(({ x, y, w, h, tilt }) => ({ x, y, w, h, tilt })), print: d, printW: print.width } });
       } catch (e) { failed(e); }
       return;
@@ -268,7 +268,7 @@ async function start() {
       solve(data, pause, p => show(Math.floor(p * 20) * 5), slide).then(r => done({ ...r, ms: worked + performance.now() - mark }), failed);
     };
     try {
-      worker = new Worker('solver.js?v=7'); let heard = false;
+      worker = new Worker('solver.js?v=8'); let heard = false;
       worker.onmessage = e => { heard = true; if ('progress' in e.data) show(e.data.progress); else done(e.data); };
       worker.onerror = e => { e.preventDefault(); if (id !== run || result) return; worker = null; heard ? failed(e.message) : here(); };
       worker.postMessage({ pieces: data, slide });
@@ -388,7 +388,7 @@ async function start() {
   function shred() {
     if (phase === 'done') {                                                          // pick the page up again first
       play = null;
-      if (loose) { const w = SHEET_W; if (loose.joined) { readPage(loose.joined, false, loose.straight); grow = w / SHEET_W; } else readPage(first, false); loose = null; freshSheet(); }
+      if (loose) { const w = SHEET_W; if (loose.joined) { readPage(loose.joined, false, loose.straight); grow = w / SHEET_W; } else readPage(first, false, true); loose = null; freshSheet(); }
       bits.visible = false; sheet.visible = true; button('Shred', false); status(''); go('return', 'start', 2); return;
     }
     if (phase !== 'idle') return;
@@ -430,7 +430,7 @@ async function start() {
     for (let x = 0; x < W; x++) { look(x); look((H - 1) * W + x); } for (let y = 0; y < H; y++) { look(y * W); look(y * W + W - 1); }
     if (lit > (W + H) * .06) return false;                                           // a sheet is black all the way round
     let w; const before = phase, got = await new Promise(ok => {
-      setTimeout(ok, 20000); try { w = new Worker('straight.js?v=7'); w.onmessage = e => ok(e.data); w.onerror = e => { e.preventDefault(); console.error(e.message); ok(); }; w.postMessage({ data, W, H }); } catch (e) { console.error(e); ok(); }
+      setTimeout(ok, 20000); try { w = new Worker('straight.js?v=8'); w.onmessage = e => ok(e.data); w.onerror = e => { e.preventDefault(); console.error(e.message); ok(); }; w.postMessage({ data, W, H }); } catch (e) { console.error(e); ok(); }
     });
     if (!got?.straight) { w?.terminate(); return false; }
     if (phase !== before) { w.terminate(); return true; }                            // the visitor has moved on

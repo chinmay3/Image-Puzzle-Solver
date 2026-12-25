@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Image Puzzle Solver</title>
-<meta name="description" content="Shred a page or your own photo into 108 pieces, then watch a puzzle solver rebuild it live in your browser. Save the pieces and rebuild them later.">
+<meta name="description" content="Shred the photo or your own into 108 pieces, then watch a puzzle solver rebuild it live in your browser. Save the pieces and rebuild them later.">
 <link rel="canonical" href="https://unshred.chinmaykhanna.com/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta property="og:title" content="Image Puzzle Solver">
-<meta property="og:description" content="Shred a page or your own photo, then watch the solver rebuild it live in your browser.">
+<meta property="og:description" content="Shred the photo or your own, then watch the solver rebuild it live in your browser.">
 <meta property="og:type" content="website"><meta property="og:url" content="https://unshred.chinmaykhanna.com/">
 <meta property="og:image" content="https://unshred.chinmaykhanna.com/preview.jpg"><meta name="twitter:card" content="summary_large_image">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -40,8 +40,8 @@ dl{margin:0}dl div{display:flex;justify-content:space-between;gap:16px;padding:6
 @media(max-width:600px){footer{flex-direction:column;align-items:stretch}#status{max-width:none;text-align:center;min-height:3em;display:grid;align-items:end;justify-content:center}#guide{padding-top:76px}#steps{gap:14px;font-size:15px}footer div button{flex:1;min-width:0;padding:0 8px;font-size:15px;line-height:1.15}p{max-width:17em}#status{max-width:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body>
-<canvas id="view" aria-label="A printed page above a paper shredder"></canvas>
-<header><h1>Image Puzzle Solver</h1><p>Shred the page, then watch the solver put it back together.</p></header>
+<canvas id="view" aria-label="A photo above a paper shredder"></canvas>
+<header><h1>Image Puzzle Solver</h1><p>Shred the photo, then watch the solver put it back together.</p></header>
 <div id="guide"><ol id="steps"><li>Shred</li><li>Shake</li><li>Throw</li><li>Rebuild</li></ol><p id="say" role="status"></p></div>
 <button id="back" class="plain" hidden>Back</button>
 <footer><p id="status" role="status">Loading the scene</p><div><button id="bucket" class="plain" disabled>Shake</button><button id="photo" class="plain" disabled>Upload</button><button id="save" class="plain" disabled>Download pieces</button><button id="go" disabled>Shred</button></div><input id="file" type="file" accept="image/*" hidden></footer>
@@ -49,7 +49,6 @@ dl{margin:0}dl div{display:flex;justify-content:space-between;gap:16px;padding:6
 <div id="work"><h2 id="title"></h2><canvas id="pic" aria-hidden="true"></canvas><canvas id="seam" aria-hidden="true" hidden></canvas><div id="sums"></div></div>
 <div id="drive"><input id="bar" type="range" min="0" max="1" value="0" step="1" aria-label="Step of the solve"><div><button id="prev">Previous</button><button id="play">Pause</button><button id="next">Next</button></div></div></aside>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-<script src="page-image.js?v=7"></script>
-<script src="solver.js?v=7"></script>
-<script type="module" src="scene.js?v=7"></script>
+<script src="solver.js?v=8"></script>
+<script type="module" src="scene.js?v=8"></script>
 </body></html>
