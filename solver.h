@@ -466,22 +466,22 @@ private:
     }
 
     // No overlaps, and not bigger than the page.
-    bool fits(const Group& A, const Group& B) const {
+    bool fits(const Group& A, const Group& B, int slack = TOL) const {
         int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
         extent(A, x0, y0, x1, y1); extent(B, x0, y0, x1, y1);
-        int w = x1 - x0 - TOL, h = y1 - y0 - TOL;
+        int w = x1 - x0 - slack, h = y1 - y0 - slack;
         if (!((w <= page.w && h <= page.h) || (opt.rotate && w <= page.h && h <= page.w))) return false;
         for (auto& a : A) for (auto& b : B)
-            if (std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x) > TOL && std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y) > TOL) return false;
+            if (std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x) > slack && std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y) > slack) return false;
         return true;
     }
 
-    void touch(const Placed& a, const Placed& b, Sum& s) const {
+    void touch(const Placed& a, const Placed& b, Sum& s, int slack = TOL) const {
         for (int d = 0; d < 4; d++) {
             int gap = d == 0 ? a.y - b.y - b.h : d == 1 ? b.x - a.x - a.w : d == 2 ? b.y - a.y - a.h : a.x - b.x - b.w;
-            if (std::abs(gap) > TOL) continue;
+            if (std::abs(gap) > slack) continue;
             int from = d % 2 ? std::max(a.y, b.y) : std::max(a.x, b.x), to = d % 2 ? std::min(a.y + a.h, b.y + b.h) : std::min(a.x + a.w, b.x + b.w);
-            if (to - from < 4) continue;
+            if (to - from < std::max(4, slack + 1)) continue;
             int ta, tb;
             if (d == 0) ta = from - a.x, tb = b.x + b.w - 1 - from;
             else if (d == 1) ta = from - a.y, tb = b.y + b.h - 1 - from;
@@ -493,7 +493,7 @@ private:
     }
 
     // The score of everything that touches between two groups.
-    Sum contact(const Group& A, const Group& B) const { Sum s; for (auto& a : A) for (auto& b : B) touch(a, b, s); return s; }
+    Sum contact(const Group& A, const Group& B, int slack = TOL) const { Sum s; for (auto& a : A) for (auto& b : B) touch(a, b, s, slack); return s; }
 
     // Corners of unequal sides can line up by accident. Slide the join a little: if another spot fits better, do not trust it.
     bool slidesAway(const Group& A, const Group& T, const Link& l) const {
@@ -625,8 +625,8 @@ private:
         }
     }
 
-    // Puts every remaining piece into the hole where it fits best.
-    void fillHoles(Group& out, std::vector<int> rest) const {
+    // Puts every remaining piece into the hole where it fits best. slack: how many pixels too small a hole may be.
+    void fillHoles(Group& out, std::vector<int> rest, int slack = TOL) const {
         while (!rest.empty()) {
             const int turns = opt.rotate ? 4 : 1, jobs = rest.size() * turns;
             std::vector<std::pair<float, Placed>> found(jobs, {1e9f, Placed{}});
@@ -637,8 +637,8 @@ private:
                     if (c < 4) z.y = c & 1 ? m.y - z.h : m.y + m.h, z.x = c & 2 ? m.x : m.x + m.w - z.w;
                     else z.x = c & 1 ? m.x - z.w : m.x + m.w, z.y = c & 2 ? m.y : m.y + m.h - z.h;
                     Group T{z};
-                    if (!fits(out, T)) continue;
-                    Sum s = contact(out, T);
+                    if (!fits(out, T, slack)) continue;
+                    Sum s = contact(out, T, slack);
                     float value = s.value() * (2 - (float)s.n / (2 * (z.w + z.h)));
                     if (value < found[q].first) found[q] = {value, z};
                 }
@@ -646,12 +646,151 @@ private:
             int best = 0;
             for (int q = 1; q < jobs; q++) if (found[q].first < found[best].first) best = q;
             if (found[best].first > 1e8) return;
-            Sum sum = contact(out, Group{found[best].second});
-            Step s; s.kind = Step::Hole; s.piece = found[best].second.piece; s.value = found[best].first; s.sizeA = out.size(); s.n = sum.n;
-            if (sum.n) s.devA = std::sqrt(sum.a / sum.n), s.devB = std::sqrt(sum.b / sum.n);
+            Step s; s.kind = Step::Hole; s.piece = found[best].second.piece;
             log.push_back(s);
             out.push_back(found[best].second);
             rest.erase(rest.begin() + best / turns);
+        }
+    }
+
+    // A strip joined to the wrong side sticks out of the page. Lay a page-sized frame where it holds the most pieces, take off
+    // everything outside it, and put those pieces back into the holes.
+    Group trimAndRefill(const Group& g, const std::vector<Step>& steps) const {
+        const int SLACK = 12;
+        size_t most = 0;
+        Group kept;
+        for (int flip = 0; flip < (opt.rotate ? 2 : 1); flip++) {
+            int w = flip ? page.h : page.w, h = flip ? page.w : page.h;
+            for (auto& l : g) for (auto& t : g) {
+                Group in;
+                for (auto& m : g) if (m.x >= l.x - SLACK && m.x + m.w <= l.x + w + SLACK && m.y >= t.y - SLACK && m.y + m.h <= t.y + h + SLACK) in.push_back(m);
+                if (in.size() > most) most = in.size(), kept = in;
+            }
+        }
+        std::vector<char> stays(N, 0);
+        for (auto& m : kept) stays[m.piece] = 1;
+        std::vector<int> rest;
+        for (int i = 0; i < N; i++) if (!stays[i]) rest.push_back(i);
+        log.clear();
+        for (auto& s : steps) if (s.kind != Step::Hole && stays[s.a / 4] && stays[s.b / 4]) log.push_back(s);
+        closeGaps(kept);
+        fillHoles(kept, rest);
+        closeGaps(kept);
+        return kept;
+    }
+
+    // Every piece the same size: move the pieces onto a cw x ch grid, and put whatever does not fit there into the empty cells, best match first.
+    Group snapToGrid(const Group& g, const std::vector<Step>& steps, int cw, int ch) const {
+        const int cols = std::lround((double)page.w / cw), rows = std::lround((double)page.h / ch);
+        if (cols * rows != N) return g;
+        int upright = 0;
+        for (auto& m : g) upright += (m.w > m.h) == (cw > ch) ? 1 : -1;
+        Group from = opt.rotate && upright < 0 ? turnGroup(g, 1) : g, out;
+        std::vector<int> cell(cols * rows, -1), most;
+        size_t kept = 0;
+        for (auto& l : from) for (auto& t : from) {                         // the grid position that keeps the most pieces
+            std::vector<int> c(cols * rows, -1);
+            size_t n = 0;
+            for (int i = 0; i < (int)from.size(); i++) {
+                int x = std::lround((double)(from[i].x - l.x) / cw), y = std::lround((double)(from[i].y - t.y) / ch);
+                if (x < 0 || y < 0 || x >= cols || y >= rows || c[y * cols + x] >= 0 || std::abs(from[i].w - cw) > TOL + 2 || std::abs(from[i].h - ch) > TOL + 2) continue;
+                c[y * cols + x] = i; n++;
+            }
+            if (n > kept) kept = n, cell = c;
+        }
+        std::vector<char> stays(N, 0);
+        std::vector<int> rest, empty;
+        for (int c = 0; c < cols * rows; c++) {
+            if (cell[c] < 0) { empty.push_back(c); continue; }
+            Placed m = from[cell[c]];
+            m.x = c % cols * cw; m.y = c / cols * ch;
+            stays[m.piece] = 1; out.push_back(m);
+        }
+        for (int i = 0; i < N; i++) if (!stays[i]) rest.push_back(i);
+        log.clear();
+        for (auto& s : steps) if (s.kind != Step::Hole && stays[s.a / 4] && stays[s.b / 4]) log.push_back(s);
+        while (!rest.empty()) {
+            float low = 2e9; int br = 0, be = 0; Placed chosen = place(rest[0], 0, empty[0] % cols * cw, empty[0] / cols * ch);
+            for (int r = 0; r < (int)rest.size(); r++) for (int e = 0; e < (int)empty.size(); e++) for (int t = 0; t < (opt.rotate ? 4 : 1); t++) {
+                Placed p = place(rest[r], t, empty[e] % cols * cw, empty[e] / cols * ch);
+                if (std::abs(p.w - cw) > TOL + 2 || std::abs(p.h - ch) > TOL + 2) continue;
+                Sum s = contact(out, Group{p}, 8);
+                float v = s.n ? s.value() * (2 - (float)s.n / (2 * (cw + ch))) : 1e9;
+                if (v < low) low = v, br = r, be = e, chosen = p;
+            }
+            Step s; s.kind = Step::Hole; s.piece = chosen.piece; log.push_back(s);
+            out.push_back(chosen);
+            rest.erase(rest.begin() + br); empty.erase(empty.begin() + be);
+        }
+        return out;
+    }
+
+    // Last repairs, on the layout that was chosen. Pieces around a hole may have drifted by a few pixels, so that nothing fits in it any more:
+    // line them up, and if that is not enough, accept a tighter hole.
+    void repair(Group& out) {
+        std::vector<char> used(N, 0), isFilled(N, 0);
+        for (auto& m : out) used[m.piece] = 1;
+        std::vector<int> rest, filled;
+        for (int i = 0; i < N; i++) if (!used[i]) rest.push_back(i);
+        for (auto& s : bestLog) if (s.kind == Step::Hole) isFilled[s.piece] = 1;
+        int shortest = INT_MAX;
+        for (auto& p : pieces) shortest = std::min(shortest, std::min(p.turned[0].w, p.turned[0].h));
+        for (int slack : {TOL, 10, 20, shortest / 3}) {
+            if (rest.empty() || (slack > TOL && slack > shortest / 3)) continue;
+            closeGaps(out);
+            size_t before = out.size();
+            fillHoles(out, rest, slack);
+            for (size_t i = before; i < out.size(); i++) isFilled[out[i].piece] = 1, rest.erase(std::find(rest.begin(), rest.end(), out[i].piece));
+        }
+        for (int i = 0; i < (int)out.size(); i++) if (isFilled[out[i].piece]) filled.push_back(i);
+        if (filled.empty()) return;
+        swapFilled(out, filled);
+        closeGaps(out);
+        bestLog.erase(std::remove_if(bestLog.begin(), bestLog.end(), [](const Step& s) { return s.kind == Step::Hole; }), bestLog.end());
+        for (int at : filled) {
+            Group others = out;
+            others.erase(others.begin() + at);
+            Sum sum = contact(others, Group{out[at]}, 10);
+            Step s; s.kind = Step::Hole; s.piece = out[at].piece; s.sizeA = bestLog.size() + 1; s.n = sum.n;
+            if (sum.n) s.devA = std::sqrt(sum.a / sum.n), s.devB = std::sqrt(sum.b / sum.n), s.value = s.devA + s.devB;
+            bestLog.push_back(s);
+        }
+    }
+
+    // Pieces that went into holes were placed one at a time, so two of them can end up in each other's spot. Swap or turn them while that helps.
+    void swapFilled(Group& out, const std::vector<int>& filled) const {
+        const int F = std::min<int>(filled.size(), 40), turns = opt.rotate ? 4 : 1, SLACK = 10;
+        auto cost = [&](const Placed& p, int skip1, int skip2) {            // against everything but the pieces being moved
+            Sum s;
+            for (int i = 0; i < (int)out.size(); i++) if (i != skip1 && i != skip2) touch(out[i], p, s, SLACK);
+            return s;
+        };
+        auto same = [](const Placed& p, const Placed& q) { return std::abs(p.w - q.w) <= TOL && std::abs(p.h - q.h) <= TOL; };
+        auto best = [&](int piece, const Placed& spot, int i, int j, Placed& chosen) {   // the best way to turn this piece in that spot
+            float low = 1e9;
+            for (int t = 0; t < turns; t++) {
+                Placed p = place(piece, t, spot.x, spot.y);
+                if (!same(p, spot)) continue;
+                Sum s = cost(p, i, j);
+                if (s.n && s.value() < low) low = s.value(), chosen = p;
+            }
+            return low;
+        };
+        for (int round = 0; round < 60; round++) {
+            float gain = 1e-3; int gi = -1, gj = -1; Placed pi{}, pj{};
+            for (int x = 0; x < F; x++) for (int y = x; y < F; y++) {
+                int i = filled[x], j = filled[y];
+                Sum si = cost(out[i], i, j), sj = cost(out[j], i, j);
+                float now = si.value() + (i == j ? 0 : sj.value());
+                if (!si.n || !sj.n) continue;
+                Placed a{}, b{};
+                float then = best(out[j].piece, out[i], i, j, a);
+                if (i != j) then += best(out[i].piece, out[j], i, j, b);
+                if (now - then > gain) gain = now - then, gi = i, gj = j, pi = a, pj = b;
+            }
+            if (gi < 0) return;
+            out[gi] = pi;
+            if (gj != gi) out[gj] = pj;
         }
     }
 
@@ -691,10 +830,11 @@ private:
         page = {square, square, true};
         Group best = build();
         bestLog = log;
+        auto bestPage = page;
         Quality q = judge(best);
         auto consider = [&](const Group& g) {
             Quality r = judge(g);
-            if (r.complete != q.complete ? r.complete : r.complete ? r.seams < q.seams * 0.98 : r.filled > q.filled + 0.01) best = g, q = r, bestLog = log;
+            if (r.complete != q.complete ? r.complete : r.complete ? r.seams < q.seams * 0.98 : r.filled > q.filled + 0.01) best = g, q = r, bestLog = log, bestPage = page;
         };
         int longest = 0;
         for (auto& p : pieces) longest = std::max(longest, std::max(p.turned[0].w, p.turned[0].h));
@@ -706,7 +846,8 @@ private:
         int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
         extent(G.list[big], x0, y0, x1, y1);
         bool clear = judge(G.list[big]).complete;                           // the sure matches alone already make a full rectangle
-        if (q.complete && !clear) return best;                              // the square works and nothing points to another shape
+        auto done = [&] { page = bestPage; repair(best); return best; };
+        if (q.complete && !clear) return done();                              // the square works and nothing points to another shape
         std::vector<int> tried{square};
         for (int w : {x1 - x0, (int)std::lround((double)area / (y1 - y0))}) {
             int h = std::lround((double)area / std::max(1, w));
@@ -717,7 +858,34 @@ private:
             page = {w, h, true};
             consider(build());
         }
-        return best;
+        // Still pieces missing or holes left? When all pieces are the same size, the page must be a whole number of them each way. Try those.
+        std::vector<int> shorts, longs;
+        for (auto& p : pieces) shorts.push_back(std::min(p.turned[0].w, p.turned[0].h)), longs.push_back(std::max(p.turned[0].w, p.turned[0].h));
+        std::sort(shorts.begin(), shorts.end()); std::sort(longs.begin(), longs.end());
+        if (!q.complete && shorts.back() - shorts[0] <= TOL && longs.back() - longs[0] <= TOL) {
+            std::vector<std::pair<double, std::pair<int, int>>> grids;
+            for (int c = 1; c <= N; c++) if (N % c == 0) for (int t = 0; t < 2; t++) {
+                int w = c * (t ? longs[N / 2] : shorts[N / 2]), h = N / c * (t ? shorts[N / 2] : longs[N / 2]);
+                double shape = std::max((double)w / h, (double)h / w);
+                if (shape <= 3) grids.push_back({shape, {w, h}});
+            }
+            std::sort(grids.begin(), grids.end());
+            for (auto& g : grids) {
+                if (q.complete) break;
+                page = {g.second.first, g.second.second, true};
+                consider(build());
+                if (!q.complete) { page = {g.second.first, g.second.second, true}; consider(trimAndRefill(best, bestLog)); }
+            }
+            if (!q.complete) {                                              // still no luck: give every piece a place on the grid
+                const Group before = best;
+                const std::vector<Step> steps = bestLog;
+                for (size_t k = 0; k < grids.size() && k < 6; k++) {
+                    page = {grids[k].second.first, grids[k].second.second, true};
+                    for (int t = 0; t < 2; t++) consider(snapToGrid(before, steps, t ? longs[N / 2] : shorts[N / 2], t ? shorts[N / 2] : longs[N / 2]));
+                }
+            }
+        }
+        return done();
     }
 
     void finish(Group& g, Result& r) const {
